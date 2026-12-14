@@ -1,0 +1,11 @@
+node_modules/
+.npm-cache/
+.chrome-profile/
+data/lumen-db.json
+data/lumen-db.json.*
+data/uploads/*
+!data/uploads/.gitkeep
+screenshots/
+*.log
+.DS_Store
+Thumbs.db
