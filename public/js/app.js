@@ -9,6 +9,81 @@ const toastRoot = document.querySelector("#toast-root");
 const ALBUM_COLUMNS_KEY = "lumen.albumColumns";
 const PHOTO_COLUMNS_KEY = "lumen.photoColumns";
 const TIMELINE_COLUMNS_KEY = "lumen.timelineColumns";
+const SHOW_VALUES_KEY = "lumen.showValues";
+
+const ALBUM_COLORS = [
+  { value: "#ff4d6d", label: "草莓红" },
+  { value: "#ff8c1a", label: "蜜橘" },
+  { value: "#ffd60a", label: "柠檬黄" },
+  { value: "#a3e635", label: "青柠" },
+  { value: "#2dd4bf", label: "薄荷" },
+  { value: "#38bdf8", label: "汽水蓝" },
+  { value: "#a855f7", label: "葡萄糖" },
+  { value: "#ff5fc8", label: "泡泡糖" },
+];
+
+function normalizeHexColor(value) {
+  let hex = String(value || "").trim().replace(/^#/, "").toLowerCase();
+  if (/^[0-9a-f]{3}$/.test(hex)) {
+    hex = hex
+      .split("")
+      .map((char) => char + char)
+      .join("");
+  }
+  return /^[0-9a-f]{6}$/.test(hex) ? `#${hex}` : null;
+}
+
+function albumColor(album) {
+  return normalizeHexColor(album?.color) || ALBUM_COLORS[0].value;
+}
+
+function albumColorDot(album, extraClass = "") {
+  return `<span class="album-color-dot ${extraClass}" style="--album-color:${albumColor(album)}" aria-hidden="true"></span>`;
+}
+
+function setAlbumColorControls(color, { syncHex = true, syncPicker = true } = {}) {
+  const normalized = normalizeHexColor(color);
+  if (!normalized) return;
+  const hidden = document.querySelector("#album-color-value");
+  const hexInput = document.querySelector("#album-color-hex");
+  const picker = document.querySelector("#album-color-picker");
+  if (hidden) hidden.value = normalized;
+  if (hexInput && syncHex) hexInput.value = normalized;
+  if (picker && syncPicker) picker.value = normalized;
+  const preview = document.querySelector("#album-color-preview");
+  if (preview) preview.style.setProperty("--album-color", normalized);
+  const code = document.querySelector("[data-album-color-code]");
+  if (code) code.textContent = normalized;
+  document.querySelectorAll("[data-album-color-preset]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.albumColorPreset === normalized));
+  });
+}
+
+function renderAlbumColorControls(selectedColor) {
+  const color = normalizeHexColor(selectedColor) || ALBUM_COLORS[0].value;
+  return `<input type="hidden" name="color" id="album-color-value" value="${color}" />
+  <div class="album-color-picker" role="group" aria-label="预设颜色">
+    ${ALBUM_COLORS.map(
+      (entry) => `<button class="album-color-option" type="button" data-action="album-color-preset" data-album-color-preset="${
+        entry.value
+      }" style="--swatch:${entry.value}" title="${entry.label}" aria-label="${
+        entry.label
+      }" aria-pressed="${color === entry.value}">
+        <span class="album-color-swatch"></span>
+      </button>`,
+    ).join("")}
+  </div>
+  <div class="album-color-custom">
+    <label class="album-color-custom__control album-color-custom__control--picker">
+      <span>取色盘</span>
+      <input class="album-color-native" id="album-color-picker" type="color" value="${color}" aria-label="自定义相册颜色" />
+    </label>
+    <label class="album-color-custom__control album-color-custom__control--hex">
+      <span>颜色代码</span>
+      <input class="input album-color-hex" id="album-color-hex" type="text" value="${color}" maxlength="7" placeholder="#C86543" spellcheck="false" autocomplete="off" aria-label="相册颜色代码" />
+    </label>
+  </div>`;
+}
 
 function readStoredColumns(key) {
   try {
@@ -16,6 +91,15 @@ function readStoredColumns(key) {
     return Number.isFinite(value) && value >= 1 ? Math.round(value) : null;
   } catch {
     return null;
+  }
+}
+
+function readStoredFlag(key, fallback = true) {
+  try {
+    const value = window.localStorage.getItem(key);
+    return value === null ? fallback : value === "true";
+  } catch {
+    return fallback;
   }
 }
 
@@ -38,11 +122,14 @@ const app = {
   albumColumns: readStoredColumns(ALBUM_COLUMNS_KEY),
   photoColumns: readStoredColumns(PHOTO_COLUMNS_KEY),
   timelineColumns: readStoredColumns(TIMELINE_COLUMNS_KEY),
+  showValues: readStoredFlag(SHOW_VALUES_KEY, true),
   albumView: "grid",
   albumTimelineSort: "desc",
   sort: "desc",
   timelineAlbum: "all",
   selectMode: false,
+  rangeSelectMode: false,
+  rangeAnchor: null,
   selection: new Set(),
   sidebarOpen: false,
   uploadFiles: [],
@@ -192,6 +279,13 @@ function pad(value) {
 }
 
 function dateParts(value) {
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split("-").map(Number);
+    const localDate = new Date(year, month - 1, day);
+    if (localDate.getFullYear() === year && localDate.getMonth() === month - 1 && localDate.getDate() === day) {
+      return { date: localDate, valid: true };
+    }
+  }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return { date: new Date(), valid: false };
   return { date, valid: true };
@@ -202,15 +296,7 @@ function formatDate(value) {
   return `${date.getFullYear()}.${pad(date.getMonth() + 1)}.${pad(date.getDate())}`;
 }
 
-function formatDateTime(value) {
-  const { date } = dateParts(value);
-  return `${formatDate(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
-function formatTime(value) {
-  const { date } = dateParts(value);
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
 function formatMonthYear(value) {
   const { date } = dateParts(value);
@@ -253,11 +339,9 @@ function localDateKey(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function toDateTimeLocal(value) {
+function toDateInput(value) {
   const { date } = dateParts(value);
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(
-    date.getMinutes(),
-  )}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 function albumById(id) {
@@ -418,6 +502,7 @@ function updateTimelineDensity(columns) {
     const count = Number(photos.dataset.photoCount) || 1;
     photos.style.setProperty("--group-columns", String(Math.max(1, Math.min(safeColumns, count))));
   });
+  updateTimelineLocationSummaries();
 }
 
 function sliderValueForColumns(total, columns) {
@@ -561,6 +646,7 @@ function getRoute() {
     if (album) return { name: "album", albumId: album.id };
   }
   if (raw.startsWith("/timeline")) return { name: "timeline" };
+  if (raw.startsWith("/account")) return { name: "account" };
   return { name: "albums" };
 }
 
@@ -584,6 +670,7 @@ function monthEnglish(value) {
 function pageTitleForRoute(route) {
   if (route.name === "timeline") return "时间线";
   if (route.name === "album") return albumById(route.albumId)?.name || "相册";
+  if (route.name === "account") return "账户设置";
   return "相册";
 }
 
@@ -755,7 +842,7 @@ function renderAuth(mode = app.authMode) {
   app.hasRendered = false;
   app.sidebarOpen = false;
   app.selection.clear();
-  document.body.classList.remove("sidebar-open", "modal-open");
+  document.body.classList.remove("sidebar-open", "modal-open", "hide-values");
   closeImageEditor({ force: true });
   closeOverlay({ force: true });
   confirmRoot.innerHTML = "";
@@ -889,21 +976,71 @@ async function handleAuthSubmit(form) {
    Shell
    ========================================================================== */
 
+function userAvatarMarkup(user, extraClass = "") {
+  const classes = ["avatar", extraClass].filter(Boolean).join(" ");
+  return `<span class="${classes}">${
+    user.avatar ? `<img src="${escapeHtml(user.avatar)}" alt="" />` : escapeHtml(user.initial)
+  }</span>`;
+}
+
+function renderUserMenu(variant) {
+  const side = variant === "side";
+  return `<div class="avatar-menu ${side ? "avatar-menu--side" : "avatar-menu--top"}">
+    <button class="avatar-menu__trigger" type="button" data-action="toggle-user-menu" aria-haspopup="true" aria-expanded="false" aria-label="打开 ${escapeHtml(
+      app.user.name,
+    )} 的用户菜单">
+      ${userAvatarMarkup(app.user, side ? "account__avatar" : "")}
+    </button>
+    <div class="avatar-menu__panel">
+      <div class="avatar-menu__card">
+        <div class="avatar-menu__identity">
+          ${userAvatarMarkup(app.user, "avatar-menu__avatar")}
+          <span><strong>${escapeHtml(app.user.name)}</strong><small>${escapeHtml(app.user.email)}</small></span>
+        </div>
+        <a class="avatar-menu__item" href="#/account" data-action="close-user-menu">${icon("user")}<span>账户设置</span></a>
+        <label class="avatar-menu__item avatar-menu__toggle">
+          <span class="avatar-menu__toggle-label">${icon(app.showValues ? "eye" : "eyeOff")}<span>显示价值</span></span>
+          <input class="sr-only" type="checkbox" data-action="toggle-show-values" ${
+            app.showValues ? "checked" : ""
+          } aria-label="显示价值" />
+          <span class="avatar-menu__switch" aria-hidden="true"></span>
+        </label>
+      </div>
+    </div>
+  </div>`;
+}
+
+function closeUserMenus() {
+  document.querySelectorAll(".avatar-menu.is-open").forEach((menu) => {
+    menu.classList.remove("is-open");
+    menu.querySelector(".avatar-menu__trigger")?.setAttribute("aria-expanded", "false");
+  });
+}
+
 function render() {
   if (!app.user) {
     renderAuth(app.authMode);
     return;
   }
+  document.body.classList.toggle("hide-values", !app.showValues);
   const route = getRoute();
   app.sidebarOpen = document.body.classList.contains("sidebar-open");
   let content = "";
   if (route.name === "timeline") content = renderTimelinePage();
   else if (route.name === "album") content = renderAlbumPage(albumById(route.albumId));
+  else if (route.name === "account") content = renderAccountPage();
   else content = renderAlbumsPage();
 
-  const activeNav = route.name === "timeline" ? "timeline" : "albums";
+  const activeNav = route.name === "timeline" ? "timeline" : route.name === "albums" || route.name === "album" ? "albums" : "";
   const activeAlbumId = route.name === "album" ? route.albumId : null;
-  const crumbLabel = route.name === "timeline" ? "时间线" : route.name === "album" ? "相册详情" : "相册";
+  const crumbLabel =
+    route.name === "timeline"
+      ? "时间线"
+      : route.name === "album"
+        ? "相册详情"
+        : route.name === "account"
+          ? "账户设置"
+          : "相册";
   const selectionDock =
     route.name === "album" && app.albumView !== "timeline" && app.selection.size > 0
       ? renderSelectionDock()
@@ -938,7 +1075,7 @@ function render() {
                       (album) => `<a class="mini-album ${
                         album.id === activeAlbumId ? "is-active" : ""
                       }" href="#/albums/${encodeURIComponent(album.id)}">
-                        <span class="mini-dot"></span>
+                        <span class="mini-dot" style="--album-color:${albumColor(album)}"></span>
                         <span class="mini-album__name">${escapeHtml(album.name)}</span>
                         <span class="mini-count">${album.photoCount}</span>
                       </a>`,
@@ -952,7 +1089,7 @@ function render() {
         <div class="side-foot">
           <div class="archive-note">${icon("shield")}<span>私人档案 · 数据仅保存在本地</span></div>
           <div class="account">
-            <span class="avatar account__avatar">${escapeHtml(app.user.initial)}</span>
+            ${renderUserMenu("side")}
             <span class="account__copy">
               <span class="account__name">${escapeHtml(app.user.name)}</span>
               <span class="account__email">${escapeHtml(app.user.email)}</span>
@@ -979,7 +1116,7 @@ function render() {
         </div>
         <div class="topbar__right">
           <span class="topbar-date">${escapeHtml(currentDateLabel())}</span>
-          <span class="avatar" aria-hidden="true" title="${escapeHtml(app.user.name)}">${escapeHtml(app.user.initial)}</span>
+          ${renderUserMenu("top")}
         </div>
       </header>
       <div class="page">${content}</div>
@@ -987,6 +1124,7 @@ function render() {
     ${selectionDock}
   </div>`;
 
+  updateTimelineLocationSummaries();
   document.title = `${pageTitleForRoute(route)} · 光屿 LUMEN`;
   document.body.classList.toggle("sidebar-open", app.sidebarOpen);
   app.hasRendered = true;
@@ -1014,7 +1152,7 @@ function renderAlbumsPage() {
     </section>
 
     <section class="summary" aria-label="档案概况">
-      <div class="summary__total">
+      <div class="summary__total" data-value-sensitive>
         <span class="summary__label">${icon("sparkles")}影像总值 · Collection value</span>
         <p class="summary__value"><small>¥</small>${formatMoney(stats.total)}</p>
         <p class="summary__note">${stats.photos ? "全部相册中影像价格之和" : "上传并标价后，会在这里汇总"}</p>
@@ -1068,7 +1206,7 @@ function renderAlbumsPage() {
         : `<div class="empty-state">
             <div class="empty-state__art" aria-hidden="true"><span></span><span></span><span></span></div>
             <h2>第一本相册，从一束光开始</h2>
-            <p>创建一本相册，上传照片，为它们补充名字、简介、价格与拍摄时间。</p>
+            <p>创建一本相册，上传照片，为它们补充名字、简介、价格与拍摄日期。</p>
             <button class="btn btn--primary" type="button" data-action="create-album">${icon("plus")}创建第一本相册</button>
           </div>`
     }`;
@@ -1092,7 +1230,7 @@ function renderAlbumCard(album, index) {
       </div>
       <div class="album-card__cover-title">
         <div class="album-card__title-block">
-          <h3>${escapeHtml(album.name)}</h3>
+          <h3>${albumColorDot(album)}<span class="album-card__name">${escapeHtml(album.name)}</span></h3>
           ${
             firstTakenAt
               ? `<p class="album-card__cover-meta">
@@ -1109,10 +1247,95 @@ function renderAlbumCard(album, index) {
       <p class="album-card__desc">${escapeHtml(album.description || "尚未写下这本相册的简介。")}</p>
       <div class="album-card__foot">
         <span class="album-card__meta">${album.photoCount ? `最近整理于 ${formatDate(album.updatedAt)}` : "等待加入影像"}</span>
-        <span class="album-card__price">${moneyHtml(album.totalPrice)}</span>
+        <span class="album-card__price" data-value-sensitive>${moneyHtml(album.totalPrice)}</span>
       </div>
     </div>
   </a>`;
+}
+
+function renderAccountPage() {
+  const user = app.user;
+  return `<section class="page-head">
+      <div class="page-head__copy">
+        <p class="eyebrow">Account archive</p>
+        <h1 class="page-title">账户设置</h1>
+        <p class="page-sub">管理头像、用户名、绑定邮箱与登录密码。</p>
+      </div>
+      <div class="page-head__actions">
+        <a class="btn btn--ghost" href="#/albums">${icon("images")}<span>返回相册</span></a>
+      </div>
+    </section>
+
+    <div class="account-settings">
+      <section class="account-panel">
+        <div class="account-panel__head">
+          <p class="modal-kicker">Profile</p>
+          <h2>个人资料</h2>
+          <p>更新头像和账户身份信息。</p>
+        </div>
+        <div class="account-avatar-row">
+          <div class="account-avatar-preview">${userAvatarMarkup(user, "account-avatar")}</div>
+          <div class="account-avatar-actions">
+            <label class="btn btn--ghost btn--sm account-avatar-upload" for="avatar-upload">${icon(
+              "camera",
+            )}<span>更换头像</span></label>
+            <input class="sr-only" id="avatar-upload" type="file" accept="image/jpeg,image/png,image/webp" />
+            ${
+              user.avatar
+                ? `<button class="btn btn--ghost btn--sm" type="button" data-action="remove-avatar">${icon(
+                    "trash",
+                  )}<span>移除头像</span></button>`
+                : ""
+            }
+            <p class="account-hint">支持 JPG / PNG / WebP，上传后会裁成方形。</p>
+          </div>
+        </div>
+        <form id="account-profile-form" class="account-form" novalidate>
+          <label class="field">
+            <span class="field__label">用户名</span>
+            <input class="input" type="text" name="name" maxlength="24" required minlength="2" autocomplete="nickname" value="${escapeHtml(
+              user.name,
+            )}" />
+          </label>
+          <label class="field">
+            <span class="field__label">绑定邮箱</span>
+            <input class="input" type="email" name="email" maxlength="120" required autocomplete="email" value="${escapeHtml(
+              user.email,
+            )}" />
+          </label>
+          <div class="form-error" role="alert"></div>
+          <div class="account-form__foot">
+            <button class="btn btn--primary btn--sm" type="submit">保存资料 ${icon("check")}</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="account-panel">
+        <div class="account-panel__head">
+          <p class="modal-kicker">Security</p>
+          <h2>修改密码</h2>
+          <p>修改后，其他已登录设备会退出登录。</p>
+        </div>
+        <form id="account-password-form" class="account-form" novalidate>
+          <label class="field">
+            <span class="field__label">当前密码</span>
+            <input class="input" type="password" name="currentPassword" required autocomplete="current-password" />
+          </label>
+          <label class="field">
+            <span class="field__label">新密码</span>
+            <input class="input" type="password" name="newPassword" required minlength="6" maxlength="72" autocomplete="new-password" />
+          </label>
+          <label class="field">
+            <span class="field__label">确认新密码</span>
+            <input class="input" type="password" name="confirmPassword" required minlength="6" maxlength="72" autocomplete="new-password" />
+          </label>
+          <div class="form-error" role="alert"></div>
+          <div class="account-form__foot">
+            <button class="btn btn--primary btn--sm" type="submit">保存新密码 ${icon("lock")}</button>
+          </div>
+        </form>
+      </section>
+    </div>`;
 }
 
 /* ==========================================================================
@@ -1151,11 +1374,18 @@ function renderAlbumPage(album) {
         </div>
       </div>
       <div class="album-hero__content">
-        <h1 class="album-hero__title">${escapeHtml(album.name)}</h1>
+        <h1 class="album-hero__title">
+          <button class="album-color-dot album-color-dot--hero album-color-dot--button" type="button" data-action="open-album-color" data-id="${escapeHtml(
+            album.id,
+          )}" style="--album-color:${albumColor(album)}" title="修改相册颜色" aria-label="修改相册颜色"></button>
+          <span>${escapeHtml(album.name)}</span>
+        </h1>
         <p class="album-hero__desc">${escapeHtml(album.description || "这本相册还没有简介。")}</p>
         <div class="album-hero__stats">
           <span class="hero-stat"><strong>${photos.length}</strong><span>张影像</span></span>
-          <span class="hero-stat hero-stat--price"><strong>¥${formatMoney(album.totalPrice)}</strong><span>相册总价</span></span>
+          <span class="hero-stat hero-stat--price" data-value-sensitive><strong>¥${formatMoney(
+            album.totalPrice,
+          )}</strong><span>相册总价</span></span>
           <span class="hero-stat"><strong>${escapeHtml(formatAlbumRange(photos))}</strong><span>拍摄区间</span></span>
         </div>
       </div>
@@ -1216,6 +1446,13 @@ function renderAlbumPage(album) {
             : ""
         }
         ${
+          !timelineView && app.selectMode && photos.length
+            ? `<button class="select-toggle ${app.rangeSelectMode ? "is-active" : ""}" type="button" data-action="toggle-range-select" aria-pressed="${
+                app.rangeSelectMode
+              }">${icon("chevronsUpDown")}${app.rangeSelectMode ? "退出区间" : "区间选择"}</button>`
+            : ""
+        }
+        ${
           !timelineView && photos.length
             ? `<button class="select-toggle ${app.selectMode ? "is-active" : ""}" type="button" data-action="toggle-select-mode">${icon(
                 "layers",
@@ -1229,7 +1466,12 @@ function renderAlbumPage(album) {
       photos.length
         ? timelineView
           ? renderAlbumTimeline(photos)
-          : `<div class="photo-grid" style="--photo-columns:${photoColumns};--photo-gap:${previewGapForColumns(
+          : `<div class="range-select-hint ${app.selectMode && app.rangeSelectMode ? "is-visible" : ""}">
+              ${icon("info")}<span>${
+                app.rangeAnchor ? "已选定起点，请点击终点自动选择之间所有照片" : "区间选择：先点击起点，再点击终点"
+              }</span>
+            </div>
+            <div class="photo-grid" style="--photo-columns:${photoColumns};--photo-gap:${previewGapForColumns(
               photoColumns,
             )}px">
               ${photos.map((photo, index) => renderPhotoCard(photo, index)).join("")}
@@ -1237,7 +1479,7 @@ function renderAlbumPage(album) {
         : `<div class="album-empty">
             <div class="album-empty__icon">${icon("camera")}</div>
             <h2>这里还没有影像</h2>
-            <p>上传照片，为它写下名字、简介、价格和拍摄时间。所有影像都可以批量移动到另一本相册。</p>
+            <p>上传照片，为它写下名字、简介、价格和拍摄日期。所有影像都可以批量移动到另一本相册。</p>
             <button class="btn btn--primary" type="button" data-action="open-upload" data-id="${escapeHtml(
               album.id,
             )}">${icon("upload")}上传第一张影像</button>
@@ -1254,7 +1496,7 @@ function renderAlbumTimeline(photos) {
   const chronological = [...sorted].sort((a, b) => new Date(a.takenAt) - new Date(b.takenAt));
   const range = chronological.length
     ? `${formatDate(chronological[0].takenAt)} — ${formatDate(chronological[chronological.length - 1].takenAt)}`
-    : "尚无拍摄时间";
+    : "尚无拍摄日期";
   return `<section class="album-timeline" aria-label="相册时间线">
     <div class="album-timeline__head">
       <div>
@@ -1277,15 +1519,19 @@ function renderPhotoCard(photo, index) {
   const isCover = album?.coverPhotoId === photo.id;
   return `<article class="photo-card ${selected ? "is-selected" : ""} ${
     app.selectMode ? "is-selecting" : ""
-  }" style="--i:${index}">
+  } ${app.rangeAnchor === photo.id ? "is-range-start" : ""}" style="--i:${index}">
     <button class="photo-card__check" type="button" data-action="toggle-photo" data-id="${escapeHtml(
       photo.id,
     )}" aria-label="${selected ? "取消选择" : "选择"} ${escapeHtml(photo.title)}" aria-pressed="${selected}">${icon(
       "check",
     )}</button>
     ${
-      isCover
-        ? `<span class="photo-card__cover-mark" title="当前相册封面">${icon("star")}封面</span>`
+      album
+        ? `<button class="photo-card__cover-action ${isCover ? "is-cover" : ""}" type="button" data-action="set-album-cover-direct" data-id="${escapeHtml(
+            photo.id,
+          )}" aria-pressed="${isCover}" title="${
+            isCover ? "当前相册封面" : `设为《${escapeHtml(album.name)}》封面`
+          }" ${isCover ? "disabled" : ""}>${icon("star")}<span>${isCover ? "封面" : "设为封面"}</span></button>`
         : ""
     }
     <button class="photo-card__open" type="button" data-action="photo-card" data-id="${escapeHtml(
@@ -1293,7 +1539,7 @@ function renderPhotoCard(photo, index) {
     )}" title="${escapeHtml(photo.title)}" aria-label="编辑影像 ${escapeHtml(photo.title)}">
       <span class="photo-card__media">
         <img class="photo-card__img" src="${escapeHtml(photo.src)}" alt="${escapeHtml(photo.title)}" loading="lazy" />
-        <span class="photo-card__price">${moneyHtml(photo.price)}</span>
+        <span class="photo-card__price" data-value-sensitive>${moneyHtml(photo.price)}</span>
       </span>
       <span class="photo-card__body">
         <span class="photo-card__title-row">
@@ -1307,8 +1553,9 @@ function renderPhotoCard(photo, index) {
             : ""
         }
         <span class="photo-card__foot">
-          <span class="photo-card__date">${icon("clock")}${formatTime(photo.takenAt)}</span>
-          <span class="photo-card__album">${album ? escapeHtml(album.name) : "未归档"}</span>
+          <span class="photo-card__album">${
+            album ? `${albumColorDot(album, "album-color-dot--tiny")}${escapeHtml(album.name)}` : "未归档"
+          }</span>
         </span>
       </span>
     </button>
@@ -1320,10 +1567,12 @@ function renderSelectionDock() {
   const total = calculateTotal(selected);
   return `<div class="selection-dock" role="region" aria-label="已选影像操作">
     <span class="selection-dock__count"><strong>${selected.length}</strong><span>张已选</span></span>
-    <span class="selection-dock__sum"><span>所选总价</span><strong>¥${formatMoney(total)}</strong></span>
+    <span class="selection-dock__sum" data-value-sensitive><span>所选总价</span><strong>¥${formatMoney(
+      total,
+    )}</strong></span>
     <span class="selection-dock__actions">
       <button class="btn btn--light btn--sm" type="button" data-action="open-move">${icon("move")}<span>移动到相册</span></button>
-      <button class="btn btn--light btn--sm" type="button" data-action="open-batch-edit" title="批量修改价格与拍摄时间">${icon(
+      <button class="btn btn--light btn--sm" type="button" data-action="open-batch-edit" title="批量修改价格与拍摄日期">${icon(
         "pencil",
       )}<span>批量修改</span></button>
       <button class="icon-btn" type="button" data-action="batch-delete" aria-label="删除所选影像" title="删除所选">${icon(
@@ -1410,19 +1659,29 @@ function renderTimelinePage() {
             <p>${
               app.photos.length
                 ? "换一个相册筛选，或到相册中上传新的影像。"
-                : "当你上传照片并填写拍摄时间，它们会在这里按日期依次展开。"
+                : "当你上传照片并填写拍摄日期，它们会在这里按日期依次展开。"
             }</p>
             <a class="btn btn--primary" href="#/albums">${icon("images")}前往相册</a>
           </div>`
     }`;
 }
 
+function updateTimelineLocationSummaries() {
+  document.querySelectorAll(".timeline-group").forEach((group) => {
+    const summary = group.querySelector("[data-timeline-locations]");
+    if (!summary) return;
+    const locationNodes = [...group.querySelectorAll(".timeline-card__location")];
+    const everyLocationHidden =
+      locationNodes.length > 0 && locationNodes.every((node) => node.getClientRects().length === 0);
+    summary.hidden = !everyLocationHidden;
+  });
+}
+
 function renderTimelineGroup(group, groupIndex) {
-  const sortedTimes = [...group.photos].sort((a, b) => new Date(a.takenAt) - new Date(b.takenAt));
-  const dayDate = new Date(group.photos[0].takenAt);
-  const firstTime = formatTime(sortedTimes[0].takenAt);
-  const lastTime = formatTime(sortedTimes[sortedTimes.length - 1].takenAt);
-  const timeRange = firstTime === lastTime ? firstTime : `${firstTime} — ${lastTime}`;
+  const dayDate = dateParts(group.photos[0].takenAt).date;
+  const locations = [
+    ...new Set(group.photos.map((photo) => String(photo.location || "").trim()).filter(Boolean)),
+  ];
   const groupColumns = Math.max(1, Math.min(resolvedTimelineColumns(), group.photos.length));
 
   return `<article class="timeline-group" style="--i:${groupIndex}">
@@ -1435,7 +1694,19 @@ function renderTimelineGroup(group, groupIndex) {
       <span class="timeline-date__dot" aria-hidden="true"></span>
     </aside>
     <div class="timeline-content">
-      <div class="timeline-day-head"><span>${group.photos.length} 个瞬间</span><span>${timeRange}</span></div>
+      <div class="timeline-day-head"><span>${group.photos.length} 个瞬间</span></div>
+      ${
+        locations.length
+          ? `<div class="timeline-day-locations" data-timeline-locations hidden>
+              ${locations
+                .map(
+                  (location) =>
+                    `<span class="timeline-day-location">${icon("mapPin")}${escapeHtml(location)}</span>`,
+                )
+                .join("")}
+            </div>`
+          : ""
+      }
       <div class="timeline-photos ${group.photos.length === 1 ? "timeline-photos--single" : ""}" data-photo-count="${
         group.photos.length
       }" style="--group-columns:${groupColumns}">
@@ -1455,12 +1726,14 @@ function renderTimelineCard(photo, index) {
         <img class="timeline-card__img" src="${escapeHtml(photo.src)}" alt="${escapeHtml(
           photo.title,
         )}" loading="lazy" />
-        <span class="timeline-card__badge">${moneyHtml(photo.price)}</span>
+        <span class="timeline-card__badge" data-value-sensitive>${moneyHtml(photo.price)}</span>
       </span>
       <span class="timeline-card__body">
         <span class="timeline-card__top">
-          <span class="timeline-card__time">${icon("clock")}${formatTime(photo.takenAt)}</span>
-          <span class="timeline-card__album">${album ? escapeHtml(album.name) : "未归档"}</span>
+          <span class="timeline-card__time">${icon("calendar")}${formatDate(photo.takenAt)}</span>
+          <span class="timeline-card__album">${
+            album ? `${albumColorDot(album, "album-color-dot--tiny")}${escapeHtml(album.name)}` : "未归档"
+          }</span>
         </span>
         <span class="timeline-card__title">${escapeHtml(photo.title)}</span>
         <span class="timeline-card__desc">${escapeHtml(photo.description || "还没有写下这段影像的故事。")}</span>
@@ -1480,13 +1753,14 @@ function renderTimelineCard(photo, index) {
 
 function openAlbumModal(album = null) {
   const editing = Boolean(album);
+  const selectedColor = album ? albumColor(album) : ALBUM_COLORS[app.albums.length % ALBUM_COLORS.length].value;
   mountOverlay(
     `<section class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="album-modal-title">
       <div class="modal-head">
         <div class="modal-head__copy">
           <p class="modal-kicker">${editing ? "Edit album" : "New album"}</p>
           <h2 class="modal-title" id="album-modal-title">${editing ? "编辑相册" : "新建一本相册"}</h2>
-          <p class="modal-sub">${editing ? "修改相册的名字和简介，影像不会受到影响。" : "给这段记忆一个名字。创建后即可上传照片。"}</p>
+          <p class="modal-sub">${editing ? "修改相册的名字、颜色和简介，影像不会受到影响。" : "给这段记忆一个名字和颜色。创建后即可上传照片。"}</p>
         </div>
         <button class="modal-close" type="button" data-action="close-modal" aria-label="关闭">${icon("x")}</button>
       </div>
@@ -1502,6 +1776,10 @@ function openAlbumModal(album = null) {
                 album?.name || "",
               )}" placeholder="例如：北境回声" data-autofocus data-count-input="album-name" />
             </label>
+            <div class="field">
+              <span class="field__label">相册颜色</span>
+              ${renderAlbumColorControls(selectedColor)}
+            </div>
             <label class="field">
               <span class="field__label">相册简介 ${charCounter(album?.description || "", 500).replace(
                 'class="char-count"',
@@ -1536,6 +1814,68 @@ function openAlbumModal(album = null) {
   );
 }
 
+function openAlbumColorModal(album) {
+  if (!album) return;
+  const selectedColor = albumColor(album);
+  mountOverlay(
+    `<section class="modal-panel modal-panel--color" role="dialog" aria-modal="true" aria-labelledby="album-color-modal-title">
+      <div class="modal-head">
+        <div class="modal-head__copy">
+          <p class="modal-kicker">Album color</p>
+          <h2 class="modal-title" id="album-color-modal-title">修改相册颜色</h2>
+          <p class="modal-sub">仅更新《${escapeHtml(album.name)}》的主题色，名称、简介与照片不会受到影响。</p>
+        </div>
+        <button class="modal-close" type="button" data-action="close-modal" aria-label="关闭">${icon("x")}</button>
+      </div>
+      <form id="album-color-form" data-id="${escapeHtml(album.id)}">
+        <div class="modal-body">
+          <div class="modal-form">
+            <div class="album-color-preview">
+              <span class="album-color-dot album-color-dot--hero" id="album-color-preview" style="--album-color:${selectedColor}"></span>
+              <span class="album-color-preview__copy"><strong>${escapeHtml(album.name)}</strong><span data-album-color-code>${selectedColor}</span></span>
+            </div>
+            <div class="field">
+              <span class="field__label">选择颜色</span>
+              ${renderAlbumColorControls(selectedColor)}
+            </div>
+            <div class="form-error" role="alert"></div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <span class="modal-note">${icon("info")}保存后会立即更新所有颜色圆点。</span>
+          <div class="modal-foot__right">
+            <button class="btn btn--ghost btn--sm" type="button" data-action="close-modal">取消</button>
+            <button class="btn btn--primary btn--sm" type="submit">保存颜色 ${icon("check")}</button>
+          </div>
+        </div>
+      </form>
+    </section>`,
+    "album-color",
+  );
+}
+
+async function handleAlbumColorSubmit(form) {
+  const id = form.dataset.id;
+  const album = albumById(id);
+  const color = String(form.querySelector("#album-color-value")?.value || "");
+  const button = form.querySelector('button[type="submit"]');
+  setFormError(form, "");
+  setButtonBusy(button, true, "正在保存");
+  try {
+    const result = await api(`/api/albums/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ color }),
+    });
+    applyState(result.state);
+    closeOverlay({ force: true });
+    render();
+    showToast(`《${album?.name || "相册"}》的颜色已更新。`, "success", "已保存");
+  } catch (error) {
+    setFormError(form, error.message);
+    setButtonBusy(button, false);
+  }
+}
+
 async function handleAlbumSubmit(form) {
   const id = form.dataset.id;
   const data = new FormData(form);
@@ -1543,6 +1883,7 @@ async function handleAlbumSubmit(form) {
   const payload = {
     name: String(data.get("name") || "").trim(),
     description: String(data.get("description") || "").trim(),
+    color: String(data.get("color") || ""),
   };
   setFormError(form, "");
   setButtonBusy(button, true, id ? "正在保存" : "正在创建");
@@ -1586,7 +1927,7 @@ function openUploadModal(album) {
         <div class="modal-head__copy">
           <p class="modal-kicker">Add images</p>
           <h2 class="modal-title" id="upload-modal-title">上传影像</h2>
-          <p class="modal-sub">一次最多 12 张。上传后可逐张编辑名称、简介、价格与拍摄时间，也可以旋转和裁剪图片。</p>
+          <p class="modal-sub">一次最多 12 张。上传后可逐张编辑名称、简介、价格与拍摄日期，也可以旋转和裁剪图片。</p>
         </div>
         <button class="modal-close" type="button" data-action="close-modal" aria-label="关闭">${icon("x")}</button>
       </div>
@@ -1594,7 +1935,10 @@ function openUploadModal(album) {
         <div class="modal-body">
           <div class="upload-target">
             <span class="upload-target__thumb">${targetCover}</span>
-            <span class="upload-target__copy"><span>上传至相册</span><strong>${escapeHtml(album.name)}</strong></span>
+            <span class="upload-target__copy"><span>上传至相册</span><strong>${albumColorDot(
+              album,
+              "album-color-dot--inline",
+            )}${escapeHtml(album.name)}</strong></span>
             <span class="upload-target__count" id="upload-target-count">0 / 12</span>
           </div>
 
@@ -1781,10 +2125,114 @@ async function compressPhoto(file) {
     title,
     description: "",
     price: 0,
-    takenAt: new Date(file.lastModified || Date.now()).toISOString(),
+    takenAt: toDateInput(new Date(file.lastModified || Date.now())),
     width,
     height,
   };
+}
+
+async function prepareAvatar(file) {
+  if (!file) throw new Error("请选择一张头像图片");
+  if (file.size > 12 * 1024 * 1024) throw new Error("头像原图不能超过 12 MB");
+  const image = await loadImage(file);
+  const side = Math.min(image.naturalWidth, image.naturalHeight);
+  const startX = Math.round((image.naturalWidth - side) / 2);
+  const startY = Math.round((image.naturalHeight - side) / 2);
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#f2eee5";
+  context.fillRect(0, 0, size, size);
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(image, startX, startY, side, side, 0, 0, size, size);
+  return canvas.toDataURL("image/jpeg", 0.9);
+}
+
+async function handleAvatarUpload(file) {
+  try {
+    const dataUrl = await prepareAvatar(file);
+    const result = await api("/api/account/avatar", {
+      method: "POST",
+      body: JSON.stringify({ dataUrl }),
+    });
+    applyState(result.state);
+    render();
+    showToast("头像已更新。", "success", "已保存");
+  } catch (error) {
+    showToast(error.message, "error");
+    const input = document.querySelector("#avatar-upload");
+    if (input) input.value = "";
+  }
+}
+
+async function removeAvatarFlow() {
+  try {
+    const result = await api("/api/account/avatar", { method: "DELETE" });
+    applyState(result.state);
+    render();
+    showToast("头像已移除，恢复为姓名首字。", "success", "已移除");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+async function handleAccountProfileSubmit(form) {
+  const button = form.querySelector('button[type="submit"]');
+  const data = new FormData(form);
+  setFormError(form, "");
+  setButtonBusy(button, true, "正在保存");
+  try {
+    const result = await api("/api/account/profile", {
+      method: "PATCH",
+      body: JSON.stringify({
+        name: String(data.get("name") || "").trim(),
+        email: String(data.get("email") || "").trim(),
+      }),
+    });
+    applyState(result.state);
+    render();
+    showToast("用户名与绑定邮箱已更新。", "success", "已保存");
+  } catch (error) {
+    setFormError(form, error.message);
+    setButtonBusy(button, false);
+  }
+}
+
+async function handleAccountPasswordSubmit(form) {
+  const button = form.querySelector('button[type="submit"]');
+  const data = new FormData(form);
+  const currentPassword = String(data.get("currentPassword") || "");
+  const newPassword = String(data.get("newPassword") || "");
+  const confirmPassword = String(data.get("confirmPassword") || "");
+  setFormError(form, "");
+  if (!currentPassword) {
+    setFormError(form, "请输入当前密码");
+    return;
+  }
+  if (newPassword.length < 6) {
+    setFormError(form, "新密码至少需要 6 个字符");
+    return;
+  }
+  if (newPassword !== confirmPassword) {
+    setFormError(form, "两次输入的新密码不一致");
+    return;
+  }
+  setButtonBusy(button, true, "正在保存");
+  try {
+    const result = await api("/api/account/password", {
+      method: "PATCH",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    applyState(result.state);
+    render();
+    showToast("密码已更新，其他已登录设备已退出。", "success", "已保存");
+  } catch (error) {
+    setFormError(form, error.message);
+    setButtonBusy(button, false);
+  }
 }
 
 async function handleUploadSubmit(form, album) {
@@ -1895,15 +2343,15 @@ function openPhotoEditor(photoId) {
                 )}</textarea>
               </label>
               <div class="form-grid">
-                <label class="field">
+                <label class="field" data-value-sensitive>
                   <span class="field__label">价格</span>
                   <span class="price-shell"><span>¥</span><input class="input" type="number" name="price" min="0" step="0.01" value="${escapeHtml(
                     String(photo.price ?? 0),
                   )}" placeholder="0" /></span>
                 </label>
                 <label class="field">
-                  <span class="field__label">拍摄时间</span>
-                  <input class="input" type="datetime-local" name="takenAt" value="${toDateTimeLocal(
+                  <span class="field__label">拍摄日期</span>
+                  <input class="input" type="date" name="takenAt" value="${toDateInput(
                     photo.takenAt,
                   )}" required />
                 </label>
@@ -1924,7 +2372,7 @@ function openPhotoEditor(photoId) {
                   )}" placeholder="例如：青岛 · 小麦岛" data-count-input="photo-location" />
                 </span>
               </label>
-              <p class="modal-note">${icon("info")}价格会立即计入相册总价；移动到其他相册后，两边总价会同步更新。</p>
+              <p class="modal-note" data-value-sensitive>${icon("info")}价格会立即计入相册总价；移动到其他相册后，两边总价会同步更新。</p>
               <div class="form-error" role="alert"></div>
             </div>
             <div class="editor-form__foot">
@@ -1966,7 +2414,7 @@ async function handlePhotoSubmit(form) {
     description: String(data.get("description") || "").trim(),
     location: String(data.get("location") || "").trim(),
     price: data.get("price") === "" ? 0 : Number(data.get("price")),
-    takenAt: data.get("takenAt") ? new Date(String(data.get("takenAt"))).toISOString() : new Date().toISOString(),
+    takenAt: data.get("takenAt") ? String(data.get("takenAt")) : toDateInput(new Date()),
     albumId: String(data.get("albumId") || "") || null,
   };
   setFormError(form, "");
@@ -2573,9 +3021,9 @@ function openMoveModal() {
         <div class="modal-head__copy">
           <p class="modal-kicker">Batch move</p>
           <h2 class="modal-title" id="move-modal-title">移动到相册</h2>
-          <p class="modal-sub">已选择 ${selected.length} 张影像，合计 ¥${formatMoney(
-            calculateTotal(selected),
-          )}。选择新的归属相册。</p>
+          <p class="modal-sub">已选择 ${selected.length} 张影像${
+            app.showValues ? `，合计 ¥${formatMoney(calculateTotal(selected))}` : ""
+          }。选择新的归属相册。</p>
         </div>
         <button class="modal-close" type="button" data-action="close-modal" aria-label="关闭">${icon("x")}</button>
       </div>
@@ -2594,9 +3042,12 @@ function openMoveModal() {
                         <span class="album-option__thumb">${
                           album.cover ? `<img src="${escapeHtml(album.cover)}" alt="" />` : ""
                         }</span>
-                        <span class="album-option__copy"><strong>${escapeHtml(album.name)}</strong><span>${
+                        <span class="album-option__copy"><strong>${albumColorDot(
+                          album,
+                          "album-color-dot--inline",
+                        )}${escapeHtml(album.name)}</strong><span>${
                           album.photoCount
-                        } 张影像 · ¥${formatMoney(album.totalPrice)}</span></span>
+                        } 张影像${app.showValues ? ` · ¥${formatMoney(album.totalPrice)}` : ""}</span></span>
                         <span class="album-option__radio">${icon("check")}</span>
                       </button>`,
                     )
@@ -2614,7 +3065,7 @@ function openMoveModal() {
           <div class="form-error" role="alert" style="margin-top:14px"></div>
         </div>
         <div class="modal-foot">
-          <span class="modal-note">${icon("move")}移动后，两个相册的总价都会重新计算。</span>
+          <span class="modal-note" data-value-sensitive>${icon("move")}移动后，两个相册的总价都会重新计算。</span>
           <div class="modal-foot__right">
             <button class="btn btn--ghost btn--sm" type="button" data-action="close-modal">取消</button>
             <button class="btn btn--primary btn--sm" type="submit" id="move-submit">${escapeHtml(
@@ -2688,17 +3139,20 @@ function openBatchEditModal() {
     )
     .join("");
   const more = selected.length > previewPhotos.length ? `<span>+${selected.length - previewPhotos.length}</span>` : "";
-  const initialTime = toDateTimeLocal(selected[0].takenAt);
+  const initialDate = toDateInput(selected[0].takenAt);
+  const initialLocation = selected[0].location || "";
 
   mountOverlay(
     `<section class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="batch-edit-title">
       <div class="modal-head">
         <div class="modal-head__copy">
           <p class="modal-kicker">Batch edit</p>
-          <h2 class="modal-title" id="batch-edit-title">批量修改价格与时间</h2>
-          <p class="modal-sub">已选择 ${selected.length} 张影像，合计 ¥${formatMoney(
-            calculateTotal(selected),
-          )}。勾选需要统一修改的项目。</p>
+          <h2 class="modal-title" id="batch-edit-title">${
+            app.showValues ? "批量修改价格、日期与地点" : "批量修改日期与地点"
+          }</h2>
+          <p class="modal-sub">已选择 ${selected.length} 张影像${
+            app.showValues ? `，合计 ¥${formatMoney(calculateTotal(selected))}` : ""
+          }。勾选需要统一修改的项目。</p>
         </div>
         <button class="modal-close" type="button" data-action="close-modal" aria-label="关闭">${icon("x")}</button>
       </div>
@@ -2712,7 +3166,7 @@ function openBatchEditModal() {
             </div>
           </div>
 
-          <div class="batch-option" data-batch-option="price">
+          <div class="batch-option" data-batch-option="price" data-value-sensitive>
             <label class="batch-option__head">
               <input type="checkbox" data-batch-toggle="price" aria-label="批量修改价格" />
               <span class="batch-option__copy"><strong>统一价格</strong><small>将所选影像的价格全部设为同一金额</small></span>
@@ -2724,19 +3178,34 @@ function openBatchEditModal() {
 
           <div class="batch-option" data-batch-option="takenAt">
             <label class="batch-option__head">
-              <input type="checkbox" data-batch-toggle="takenAt" aria-label="批量修改拍摄时间" />
-              <span class="batch-option__copy"><strong>统一拍摄时间</strong><small>将所选影像归入同一个拍摄时刻</small></span>
+              <input type="checkbox" data-batch-toggle="takenAt" aria-label="批量修改拍摄日期" />
+              <span class="batch-option__copy"><strong>统一拍摄日期</strong><small>将所选影像归入同一天</small></span>
             </label>
             <div class="batch-option__control">
-              <input class="input" type="datetime-local" name="takenAt" value="${initialTime}" data-batch-input="takenAt" disabled />
+              <input class="input" type="date" name="takenAt" value="${initialDate}" data-batch-input="takenAt" disabled />
             </div>
           </div>
 
-          <p class="modal-note">${icon("info")}未勾选的项目会保留每张照片原来的值。价格支持小数，时间可精确到分钟。</p>
+          <div class="batch-option" data-batch-option="location">
+            <label class="batch-option__head">
+              <input type="checkbox" data-batch-toggle="location" aria-label="批量修改拍摄地点" />
+              <span class="batch-option__copy"><strong>统一拍摄地点</strong><small>将所选影像的拍摄地点全部设为同一地点</small></span>
+            </label>
+            <div class="batch-option__control">
+              <span class="location-shell">
+                ${icon("mapPin")}
+                <input class="input location-input" type="text" name="location" maxlength="120" value="${escapeHtml(
+                  initialLocation,
+                )}" placeholder="输入统一地点，留空可清空" data-batch-input="location" disabled />
+              </span>
+            </div>
+          </div>
+
+          <p class="modal-note">${icon("info")}未勾选的项目会保留每张照片原来的值。<span data-value-sensitive>价格支持小数，</span>日期只记录年月日，地点选填。</p>
           <div class="form-error" role="alert"></div>
         </div>
         <div class="modal-foot">
-          <span class="modal-note">${icon("clock")}这次操作会更新 ${selected.length} 张照片</span>
+          <span class="modal-note">${icon("calendar")}这次操作会更新 ${selected.length} 张照片</span>
           <div class="modal-foot__right">
             <button class="btn btn--ghost btn--sm" type="button" data-action="close-modal">取消</button>
             <button class="btn btn--primary btn--sm" type="submit" id="batch-edit-submit" disabled>应用到 ${selected.length} 张 ${icon(
@@ -2775,8 +3244,9 @@ async function handleBatchEditSubmit(form) {
   if (!selected.length) return;
   const priceEnabled = form.querySelector('[data-batch-toggle="price"]')?.checked;
   const timeEnabled = form.querySelector('[data-batch-toggle="takenAt"]')?.checked;
-  if (!priceEnabled && !timeEnabled) {
-    setFormError(form, "请至少勾选价格或拍摄时间中的一项");
+  const locationEnabled = form.querySelector('[data-batch-toggle="location"]')?.checked;
+  if (!priceEnabled && !timeEnabled && !locationEnabled) {
+    setFormError(form, "请至少勾选价格、拍摄日期或地点中的一项");
     return;
   }
   const fields = {};
@@ -2797,16 +3267,18 @@ async function handleBatchEditSubmit(form) {
   if (timeEnabled) {
     const raw = form.querySelector('[name="takenAt"]')?.value;
     if (!raw) {
-      setFormError(form, "请选择要统一设置的拍摄时间");
+      setFormError(form, "请选择要统一设置的拍摄日期");
       form.querySelector('[name="takenAt"]')?.focus();
       return;
     }
-    const date = new Date(raw);
-    if (Number.isNaN(date.getTime())) {
-      setFormError(form, "拍摄时间格式不正确");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(new Date(`${raw}T00:00:00`).getTime())) {
+      setFormError(form, "拍摄日期格式不正确");
       return;
     }
-    fields.takenAt = date.toISOString();
+    fields.takenAt = raw;
+  }
+  if (locationEnabled) {
+    fields.location = String(form.querySelector('[name="location"]')?.value || "").trim();
   }
 
   const button = form.querySelector('button[type="submit"]');
@@ -2823,11 +3295,17 @@ async function handleBatchEditSubmit(form) {
     applyState(result.state);
     app.selection.clear();
     app.selectMode = false;
+    app.rangeSelectMode = false;
+    app.rangeAnchor = null;
     closeOverlay({ force: true });
     render();
-    const changed = [fields.price !== undefined ? "价格" : "", fields.takenAt !== undefined ? "拍摄时间" : ""]
+    const changed = [
+      fields.price !== undefined ? "价格" : "",
+      fields.takenAt !== undefined ? "拍摄日期" : "",
+      fields.location !== undefined ? "地点" : "",
+    ]
       .filter(Boolean)
-      .join("和");
+      .join("、");
     showToast(`已更新 ${result.updated} 张影像的${changed}。`, "success", "批量修改完成");
   } catch (error) {
     setFormError(form, error.message);
@@ -2838,6 +3316,28 @@ async function handleBatchEditSubmit(form) {
 /* ==========================================================================
    Photo / album destructive actions
    ========================================================================== */
+
+async function setAlbumCoverDirect(photoId) {
+  const photo = photoById(photoId);
+  const album = photo ? albumById(photo.albumId) : null;
+  if (!photo || !album || album.coverPhotoId === photo.id) return;
+  const button = [...document.querySelectorAll('[data-action="set-album-cover-direct"]')].find(
+    (node) => node.dataset.id === photoId,
+  );
+  setButtonBusy(button, true, "设置中");
+  try {
+    const result = await api(`/api/albums/${encodeURIComponent(album.id)}/cover`, {
+      method: "POST",
+      body: JSON.stringify({ photoId: photo.id }),
+    });
+    applyState(result.state);
+    render();
+    showToast(`已把「${photo.title}」设为《${album.name}》的封面。`, "success", "封面已更换");
+  } catch (error) {
+    setButtonBusy(button, false);
+    showToast(error.message, "error");
+  }
+}
 
 async function setAlbumCoverFlow(photoId) {
   const photo = photoById(photoId);
@@ -2957,6 +3457,43 @@ async function logoutFlow() {
    Interactions
    ========================================================================== */
 
+function handlePhotoBatchClick(photoId) {
+  if (app.rangeSelectMode) {
+    selectRangePhoto(photoId);
+    return;
+  }
+  togglePhotoSelection(photoId);
+}
+
+function selectRangePhoto(photoId) {
+  const route = getRoute();
+  if (route.name !== "album") return;
+  const photos = albumPhotos(route.albumId);
+  if (!app.rangeAnchor) {
+    app.rangeAnchor = photoId;
+    app.selection.add(photoId);
+    render();
+    showToast("已选定起点，请点击终点自动选择之间所有照片。", "success", "区间起点");
+    return;
+  }
+  const startIndex = photos.findIndex((photo) => photo.id === app.rangeAnchor);
+  const endIndex = photos.findIndex((photo) => photo.id === photoId);
+  if (startIndex < 0 || endIndex < 0) {
+    app.rangeAnchor = null;
+    render();
+    return;
+  }
+  const from = Math.min(startIndex, endIndex);
+  const to = Math.max(startIndex, endIndex);
+  for (let index = from; index <= to; index += 1) {
+    app.selection.add(photos[index].id);
+  }
+  const count = to - from + 1;
+  app.rangeAnchor = null;
+  render();
+  showToast(`已选择区间内的 ${count} 张照片。`, "success", "区间已选择");
+}
+
 function togglePhotoSelection(photoId) {
   if (app.selection.has(photoId)) app.selection.delete(photoId);
   else app.selection.add(photoId);
@@ -2984,6 +3521,7 @@ function toggleSelectAll() {
   } else {
     photos.forEach((photo) => app.selection.add(photo.id));
   }
+  app.rangeAnchor = null;
   render();
 }
 
@@ -3024,11 +3562,33 @@ document.addEventListener("click", async (event) => {
         case "logout":
           await logoutFlow();
           break;
+        case "toggle-user-menu": {
+          const menu = target.closest(".avatar-menu");
+          const willOpen = Boolean(menu && !menu.classList.contains("is-open"));
+          closeUserMenus();
+          if (willOpen) {
+            menu.classList.add("is-open");
+            target.setAttribute("aria-expanded", "true");
+          }
+          break;
+        }
+        case "close-user-menu":
+          closeUserMenus();
+          break;
+        case "remove-avatar":
+          await removeAvatarFlow();
+          break;
         case "create-album":
           openAlbumModal();
           break;
         case "edit-album":
           openAlbumModal(albumById(id));
+          break;
+        case "open-album-color":
+          openAlbumColorModal(albumById(id));
+          break;
+        case "album-color-preset":
+          setAlbumColorControls(target.dataset.albumColorPreset);
           break;
         case "delete-album":
           await deleteAlbumFlow(id);
@@ -3039,7 +3599,7 @@ document.addEventListener("click", async (event) => {
           break;
         }
         case "photo-card": {
-          if (app.selectMode) togglePhotoSelection(id);
+          if (app.selectMode) handlePhotoBatchClick(id);
           else openPhotoEditor(id);
           break;
         }
@@ -3048,18 +3608,26 @@ document.addEventListener("click", async (event) => {
           break;
         case "toggle-photo":
           event.stopPropagation();
-          togglePhotoSelection(id);
+          handlePhotoBatchClick(id);
           break;
         case "toggle-select-mode":
           app.selectMode = !app.selectMode;
+          app.rangeSelectMode = false;
+          app.rangeAnchor = null;
           if (!app.selectMode) app.selection.clear();
           render();
           break;
         case "select-all":
           toggleSelectAll();
           break;
+        case "toggle-range-select":
+          app.rangeSelectMode = !app.rangeSelectMode;
+          app.rangeAnchor = null;
+          render();
+          break;
         case "clear-selection":
           app.selection.clear();
+          app.rangeAnchor = null;
           render();
           break;
         case "open-move":
@@ -3076,6 +3644,9 @@ document.addEventListener("click", async (event) => {
           break;
         case "set-album-cover":
           await setAlbumCoverFlow(id);
+          break;
+        case "set-album-cover-direct":
+          await setAlbumCoverDirect(id);
           break;
         case "delete-photo":
           await deletePhotoFlow(id);
@@ -3140,6 +3711,8 @@ document.addEventListener("click", async (event) => {
     }
   }
 
+  if (!event.target.closest(".avatar-menu")) closeUserMenus();
+
   if (document.body.classList.contains("sidebar-open")) {
     if (event.target.closest(".nav-link, .mini-album, .side-brand, .side-create")) {
       app.sidebarOpen = false;
@@ -3153,6 +3726,37 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("change", (event) => {
+  if (event.target.matches('[data-action="toggle-show-values"]')) {
+    app.showValues = Boolean(event.target.checked);
+    try {
+      window.localStorage.setItem(SHOW_VALUES_KEY, String(app.showValues));
+    } catch {
+      /* storage can be unavailable */
+    }
+    document.body.classList.toggle("hide-values", !app.showValues);
+    document.querySelectorAll('[data-action="toggle-show-values"]').forEach((input) => {
+      input.checked = app.showValues;
+    });
+    document.querySelectorAll(".avatar-menu__toggle-label").forEach((label) => {
+      label.innerHTML = `${icon(app.showValues ? "eye" : "eyeOff")}<span>显示价值</span>`;
+    });
+    showToast(app.showValues ? "已显示影像价值信息。" : "已隐藏总价、相册总价与单价。", "success", "显示设置");
+    return;
+  }
+  if (event.target.id === "avatar-upload") {
+    const file = event.target.files?.[0];
+    if (file) handleAvatarUpload(file);
+    return;
+  }
+  if (event.target.id === "album-color-hex") {
+    const color = normalizeHexColor(event.target.value) || document.querySelector("#album-color-value")?.value;
+    if (color) setAlbumColorControls(color);
+    return;
+  }
+  if (event.target.id === "album-color-picker") {
+    setAlbumColorControls(event.target.value, { syncPicker: false });
+    return;
+  }
   if (event.target.id === "timeline-album") {
     app.timelineAlbum = event.target.value;
     render();
@@ -3168,6 +3772,16 @@ document.addEventListener("change", (event) => {
 });
 
 document.addEventListener("input", (event) => {
+  if (event.target.id === "album-color-picker") {
+    const color = normalizeHexColor(event.target.value);
+    if (color) setAlbumColorControls(color, { syncPicker: false });
+    return;
+  }
+  if (event.target.id === "album-color-hex") {
+    const color = normalizeHexColor(event.target.value);
+    if (color) setAlbumColorControls(color, { syncHex: false });
+    return;
+  }
   if (event.target.id === "album-density") {
     const total = app.albums.length;
     const columns = columnsForSliderValue(Number(event.target.value), total);
@@ -3219,7 +3833,19 @@ document.addEventListener("input", (event) => {
 document.addEventListener("submit", async (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) return;
-  if (!["auth-form", "album-form", "upload-form", "photo-form", "move-form", "batch-edit-form"].includes(form.id)) {
+  if (
+    ![
+      "auth-form",
+      "album-form",
+      "album-color-form",
+      "account-profile-form",
+      "account-password-form",
+      "upload-form",
+      "photo-form",
+      "move-form",
+      "batch-edit-form",
+    ].includes(form.id)
+  ) {
     return;
   }
   event.preventDefault();
@@ -3231,6 +3857,18 @@ document.addEventListener("submit", async (event) => {
   }
   if (form.id === "album-form") {
     await handleAlbumSubmit(form);
+    return;
+  }
+  if (form.id === "album-color-form") {
+    await handleAlbumColorSubmit(form);
+    return;
+  }
+  if (form.id === "account-profile-form") {
+    await handleAccountProfileSubmit(form);
+    return;
+  }
+  if (form.id === "account-password-form") {
+    await handleAccountPasswordSubmit(form);
     return;
   }
   if (form.id === "upload-form") {
@@ -3265,6 +3903,8 @@ window.addEventListener("resize", () => {
     if (isMobile !== previewViewportIsMobile) {
       previewViewportIsMobile = isMobile;
       if (app.user) render();
+    } else if (app.user) {
+      updateTimelineLocationSummaries();
     }
   }, 180);
 });
@@ -3284,6 +3924,10 @@ document.addEventListener("keydown", (event) => {
   if (overlayRoot.children.length) {
     event.preventDefault();
     closeOverlay();
+    return;
+  }
+  if (document.querySelector(".avatar-menu.is-open")) {
+    closeUserMenus();
     return;
   }
   if (document.body.classList.contains("sidebar-open")) {

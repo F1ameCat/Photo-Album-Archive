@@ -24,6 +24,9 @@ import {
   setAlbumCover,
   updateAlbum,
   updatePhoto,
+  updateUserAvatar,
+  updateUserPassword,
+  updateUserProfile,
   userPhotos,
 } from "./store.js";
 
@@ -183,13 +186,34 @@ function cleanPrice(value, field = "价格") {
   return Math.round(price * 100) / 100;
 }
 
-function cleanDate(value, field = "时间") {
+function cleanDate(value, field = "拍摄日期") {
   if (!value) throw new HttpError(400, `请填写${field}`);
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) throw new HttpError(400, `${field}格式不正确`);
-  const year = date.getUTCFullYear();
+  let date;
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split("-").map(Number);
+    date = new Date(year, month - 1, day);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+      throw new HttpError(400, `${field}格式不正确`);
+    }
+  } else {
+    date = new Date(value);
+    if (Number.isNaN(date.getTime())) throw new HttpError(400, `${field}格式不正确`);
+  }
+  const year = date.getFullYear();
   if (year < 1900 || year > 2100) throw new HttpError(400, `${field}超出允许范围`);
-  return date.toISOString();
+  return `${year}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function cleanAlbumColor(value) {
+  let hex = String(value || "").trim().replace(/^#/, "").toLowerCase();
+  if (hex.length === 3) {
+    hex = hex
+      .split("")
+      .map((char) => char + char)
+      .join("");
+  }
+  if (!/^[0-9a-f]{6}$/.test(hex)) throw new HttpError(400, "请输入有效的颜色代码（例如 #C86543）");
+  return `#${hex}`;
 }
 
 function currentUser(req) {
@@ -304,13 +328,76 @@ async function handleAuth(req, res, url) {
   return false;
 }
 
+async function handleAccount(req, res, url) {
+  if (url.pathname === "/api/account/profile" && req.method === "PATCH") {
+    const { user } = requireUser(req);
+    const body = await readJson(req);
+    const name = cleanText(body.name, { field: "用户名", max: 24, required: true });
+    if (name.length < 2) throw new HttpError(400, "用户名至少需要 2 个字符");
+    const email = cleanText(body.email, { field: "邮箱", max: 120, required: true }).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "请输入有效的邮箱地址");
+    const existing = findUserByEmail(email);
+    if (existing && existing.id !== user.id) throw new HttpError(409, "这个邮箱已经被其他账号绑定");
+    updateUserProfile(user, { name, email });
+    sendJson(res, 200, { state: publicState(user) });
+    return true;
+  }
+
+  if (url.pathname === "/api/account/password" && req.method === "PATCH") {
+    const { user, token } = requireUser(req);
+    const body = await readJson(req);
+    const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";
+    const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
+    if (!passwordMatches(user, currentPassword)) throw new HttpError(400, "当前密码不正确");
+    if (newPassword.length < 6) throw new HttpError(400, "新密码至少需要 6 个字符");
+    if (newPassword.length > 72) throw new HttpError(400, "新密码不能超过 72 个字符");
+    updateUserPassword(user, newPassword, token);
+    sendJson(res, 200, { state: publicState(user) });
+    return true;
+  }
+
+  if (url.pathname === "/api/account/avatar" && (req.method === "POST" || req.method === "DELETE")) {
+    const { user } = requireUser(req);
+    if (req.method === "DELETE") {
+      removeAvatarFile(user.avatar, null);
+      updateUserAvatar(user, null);
+      sendJson(res, 200, { state: publicState(user) });
+      return true;
+    }
+    const body = await readJson(req, 20 * 1024 * 1024);
+    const { buffer, extension } = decodeImageData(body.dataUrl);
+    if (buffer.length > 2 * 1024 * 1024) throw new HttpError(413, "头像图片不能超过 2 MB");
+    const filename = `avatar-${user.id}-${randomUUID().slice(0, 10)}.${extension}`;
+    fs.writeFileSync(path.join(UPLOAD_DIR, filename), buffer);
+    removeAvatarFile(user.avatar, filename);
+    updateUserAvatar(user, `/uploads/${filename}`);
+    sendJson(res, 200, { state: publicState(user) });
+    return true;
+  }
+
+  return false;
+}
+
+function removeAvatarFile(previousAvatar, keepFilename) {
+  if (typeof previousAvatar !== "string" || !previousAvatar.startsWith("/uploads/")) return;
+  const filename = path.basename(previousAvatar);
+  if (!filename || filename === keepFilename) return;
+  const filePath = path.join(UPLOAD_DIR, filename);
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch (error) {
+    console.warn("Could not remove previous avatar:", error.message);
+  }
+}
+
 async function handleAlbums(req, res, url) {
   if (url.pathname === "/api/albums" && req.method === "POST") {
     const { user } = requireUser(req);
     const body = await readJson(req);
     const name = cleanText(body.name, { field: "相册名称", max: 40, required: true });
     const description = cleanText(body.description, { field: "相册简介", max: 500 });
-    const album = createAlbum(user.id, { name, description });
+    const color = body.color !== undefined ? cleanAlbumColor(body.color) : undefined;
+    const album = createAlbum(user.id, { name, description, color });
     sendJson(res, 201, { album, state: publicState(user) });
     return true;
   }
@@ -346,6 +433,7 @@ async function handleAlbums(req, res, url) {
     if (body.description !== undefined) {
       fields.description = cleanText(body.description, { field: "相册简介", max: 500 });
     }
+    if (body.color !== undefined) fields.color = cleanAlbumColor(body.color);
     updateAlbum(album, fields);
     sendJson(res, 200, { state: publicState(user) });
     return true;
@@ -397,7 +485,7 @@ async function handlePhotos(req, res, url) {
       const description = cleanText(item.description, { field: "影像简介", max: 600 });
       const location = cleanText(item.location, { field: "拍摄地点", max: 120 });
       const price = cleanPrice(item.price);
-      const takenAt = cleanDate(item.takenAt || new Date().toISOString());
+      const takenAt = cleanDate(item.takenAt || new Date());
       const width = Number(item.width);
       const height = Number(item.height);
       prepared.push({
@@ -467,8 +555,11 @@ async function handlePhotos(req, res, url) {
     const fields = {};
     if (body.price !== undefined) fields.price = cleanPrice(body.price);
     if (body.takenAt !== undefined) fields.takenAt = cleanDate(body.takenAt);
+    if (body.location !== undefined) {
+      fields.location = cleanText(body.location, { field: "拍摄地点", max: 120 });
+    }
     if (!Object.keys(fields).length) {
-      throw new HttpError(400, "请至少选择价格或拍摄时间中的一项进行修改");
+      throw new HttpError(400, "请至少选择价格、拍摄日期或地点中的一项进行修改");
     }
     const ownedIds = new Set(userPhotos(user.id).map((photo) => photo.id));
     if (photoIds.some((id) => !ownedIds.has(id))) throw new HttpError(404, "部分影像不存在");
@@ -571,6 +662,7 @@ async function handleApi(req, res, url) {
     return;
   }
   if (await handleAuth(req, res, url)) return;
+  if (await handleAccount(req, res, url)) return;
   if (await handleAlbums(req, res, url)) return;
   if (await handlePhotos(req, res, url)) return;
   throw new HttpError(404, "接口不存在");

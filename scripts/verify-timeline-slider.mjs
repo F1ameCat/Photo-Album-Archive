@@ -150,7 +150,9 @@ async function timelineInfo() {
       output: document.querySelector('[data-timeline-density-output]')?.textContent,
       singleMax: list ? getComputedStyle(list).getPropertyValue('--timeline-single-max').trim() : null,
       singleWidth: Math.round(singleCard?.getBoundingClientRect().width || 0),
-      groups
+      groups,
+      cardDates: [...document.querySelectorAll('.timeline-card__time')].map((node) => node.textContent.trim()),
+      dayHeads: [...document.querySelectorAll('.timeline-day-head')].map((node) => node.textContent.trim())
     };
   })()`);
 }
@@ -206,6 +208,12 @@ try {
   console.log("Album timeline default:", JSON.stringify(albumDefault));
   if (!albumDefault.exists || albumDefault.output !== "每行 3 张") {
     throw new Error(`Album timeline slider default is wrong: ${JSON.stringify(albumDefault)}`);
+  }
+  if (albumDefault.cardDates.some((text) => !/^\d{4}\.\d{2}\.\d{2}$/.test(text))) {
+    throw new Error(`Timeline cards should show dates only: ${JSON.stringify(albumDefault.cardDates)}`);
+  }
+  if (albumDefault.dayHeads.some((text) => /\d{1,2}:\d{2}/.test(text))) {
+    throw new Error(`Timeline day headers should not include clock times: ${JSON.stringify(albumDefault.dayHeads)}`);
   }
   await setTimelineSlider("album-timeline-density", 1);
   const albumCompact = await timelineInfo();

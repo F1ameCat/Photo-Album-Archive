@@ -191,8 +191,9 @@ try {
         name: seeds[i],
         title: '批量测试 ' + (i + 1),
         description: '待批量修改',
+        location: '旧地点 ' + String.fromCharCode(65 + i),
         price: 10 + i * 10,
-        takenAt: '2026-11-0' + (i + 1) + 'T10:00:00+08:00',
+        takenAt: '2026-11-0' + (i + 1),
         width: 1600,
         height: 1100
       });
@@ -215,6 +216,45 @@ try {
   await navigate(`${BASE}/?batch-check=2#/albums/${albumId}`, 900);
   await evaluate(`document.querySelector('[data-action="toggle-select-mode"]')?.click()`);
   await sleep(300);
+  await evaluate(`document.querySelector('[data-action="toggle-range-select"]')?.click()`);
+  await sleep(300);
+  const rangeMode = await evaluate(`(() => ({
+    button: document.querySelector('[data-action="toggle-range-select"]')?.textContent.trim(),
+    hint: document.querySelector('.range-select-hint')?.textContent.trim(),
+    hintVisible: document.querySelector('.range-select-hint')?.classList.contains('is-visible')
+  }))()`);
+  console.log("Range mode:", JSON.stringify(rangeMode));
+  if (!rangeMode.button?.includes("退出区间") || !rangeMode.hintVisible) {
+    throw new Error(`Range selection mode did not start: ${JSON.stringify(rangeMode)}`);
+  }
+  await evaluate(`document.querySelectorAll('.photo-card__open')[0]?.click()`);
+  await sleep(350);
+  const rangeStart = await evaluate(`(() => ({
+    selected: document.querySelectorAll('.photo-card.is-selected').length,
+    startCount: document.querySelectorAll('.photo-card.is-range-start').length,
+    hint: document.querySelector('.range-select-hint')?.textContent.trim()
+  }))()`);
+  console.log("Range start:", JSON.stringify(rangeStart));
+  if (rangeStart.selected !== 1 || rangeStart.startCount !== 1 || !rangeStart.hint?.includes("已选定起点")) {
+    throw new Error(`Range start was not marked: ${JSON.stringify(rangeStart)}`);
+  }
+  await evaluate(`document.querySelectorAll('.photo-card__open')[1]?.click()`);
+  await sleep(350);
+  const rangeEnd = await evaluate(`(() => ({
+    selected: document.querySelectorAll('.photo-card.is-selected').length,
+    startCount: document.querySelectorAll('.photo-card.is-range-start').length,
+    hint: document.querySelector('.range-select-hint')?.textContent.trim(),
+    titles: [...document.querySelectorAll('.photo-card.is-selected .photo-card__title')].map((node) => node.textContent.trim())
+  }))()`);
+  console.log("Range end:", JSON.stringify(rangeEnd));
+  if (rangeEnd.selected !== 2 || rangeEnd.startCount !== 0 || !rangeEnd.titles.includes("批量测试 2")) {
+    throw new Error(`Range selection did not select all photos between endpoints: ${JSON.stringify(rangeEnd)}`);
+  }
+  await screenshot("59-range-selection");
+  await evaluate(`document.querySelector('[data-action="clear-selection"]')?.click()`);
+  await sleep(250);
+  await evaluate(`document.querySelector('[data-action="toggle-range-select"]')?.click()`);
+  await sleep(250);
   await evaluate(`document.querySelector('[data-action="select-all"]')?.click()`);
   await sleep(300);
   const dockVisible = await evaluate(`!!document.querySelector('.selection-dock [data-action="open-batch-edit"]')`);
@@ -225,27 +265,36 @@ try {
     submitDisabled: document.querySelector('#batch-edit-submit')?.disabled,
     priceDisabled: document.querySelector('[data-batch-input="price"]')?.disabled,
     timeDisabled: document.querySelector('[data-batch-input="takenAt"]')?.disabled,
+    dateType: document.querySelector('[data-batch-input="takenAt"]')?.type,
+    locationDisabled: document.querySelector('[data-batch-input="location"]')?.disabled,
+    locationValue: document.querySelector('[data-batch-input="location"]')?.value,
     count: document.querySelector('.batch-selection-summary__copy strong')?.textContent
   }))()`);
   console.log("Batch modal initial:", JSON.stringify(initial));
-  if (!initial.submitDisabled || !initial.priceDisabled || !initial.timeDisabled) {
-    throw new Error(`Batch edit modal should start with both fields disabled: ${JSON.stringify(initial)}`);
+  if (!initial.submitDisabled || !initial.priceDisabled || !initial.timeDisabled || !initial.locationDisabled) {
+    throw new Error(`Batch edit modal should start with all fields disabled: ${JSON.stringify(initial)}`);
   }
+  if (initial.dateType !== "date") throw new Error(`Batch date input must be date-only: ${JSON.stringify(initial)}`);
   await screenshot("35-batch-edit-modal");
 
   await evaluate(`(() => {
     document.querySelector('[data-batch-toggle="price"]').click();
     document.querySelector('[data-batch-toggle="takenAt"]').click();
+    document.querySelector('[data-batch-toggle="location"]').click();
     const price = document.querySelector('[data-batch-input="price"]');
     price.value = '88.88';
     price.dispatchEvent(new Event('input', { bubbles: true }));
     const time = document.querySelector('[data-batch-input="takenAt"]');
-    time.value = '2026-12-01T12:30';
+    time.value = '2026-12-01';
     time.dispatchEvent(new Event('input', { bubbles: true }));
+    const location = document.querySelector('[data-batch-input="location"]');
+    location.value = '青岛 · 五四广场';
+    location.dispatchEvent(new Event('input', { bubbles: true }));
     return {
       submitDisabled: document.querySelector('#batch-edit-submit').disabled,
       priceDisabled: price.disabled,
-      timeDisabled: time.disabled
+      timeDisabled: time.disabled,
+      locationDisabled: location.disabled
     };
   })()`);
   await sleep(300);
@@ -262,6 +311,7 @@ try {
       totalPrice: album.totalPrice,
       prices: photos.map((photo) => photo.price),
       times: photos.map((photo) => photo.takenAt),
+      locations: photos.map((photo) => photo.location),
       selectionCount: document.querySelectorAll('.photo-card.is-selected').length,
       dockVisible: !!document.querySelector('.selection-dock')
     };
@@ -269,8 +319,11 @@ try {
   console.log("After batch edit:", JSON.stringify(after));
   if (after.totalPrice !== 266.64) throw new Error(`Album total should be 266.64, got ${after.totalPrice}`);
   if (!after.prices.every((price) => price === 88.88)) throw new Error(`Prices were not updated: ${after.prices}`);
-  if (!after.times.every((time) => new Date(time).toISOString() === new Date("2026-12-01T12:30:00+08:00").toISOString())) {
-    throw new Error(`Times were not updated: ${after.times}`);
+  if (!after.times.every((time) => time === "2026-12-01")) {
+    throw new Error(`Dates were not updated to date-only values: ${after.times}`);
+  }
+  if (!after.locations.every((location) => location === "青岛 · 五四广场")) {
+    throw new Error(`Locations were not batch-updated: ${after.locations}`);
   }
   if (after.selectionCount !== 0 || after.dockVisible) {
     throw new Error(`Selection should clear after batch edit: ${JSON.stringify(after)}`);

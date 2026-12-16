@@ -193,7 +193,7 @@ try {
           title: '地点测试',
           description: '测试拍摄地点',
           price: 66,
-          takenAt: '2026-12-02T16:20:00+08:00',
+          takenAt: '2026-12-02',
           width: 1600,
           height: 1100
         }]
@@ -206,8 +206,29 @@ try {
   console.log("Temporary location album:", JSON.stringify(setup));
 
   await navigate(`${BASE}/?location-check=2#/albums/${albumId}`, 900);
+  const cardDate = await evaluate(`(() => ({
+    meta: document.querySelector('.photo-card__meta')?.textContent.trim(),
+    removedClock: document.querySelectorAll('.photo-card__date').length,
+    textHasTime: /\\b\\d{1,2}:\\d{2}\\b/.test(document.querySelector('.photo-card')?.innerText || '')
+  }))()`);
+  console.log("Photo card date:", JSON.stringify(cardDate));
+  if (cardDate.meta !== "2026.12.02" || cardDate.removedClock !== 0 || cardDate.textHasTime) {
+    throw new Error(`Photo card should display date only: ${JSON.stringify(cardDate)}`);
+  }
   await evaluate(`document.querySelector('.photo-card__open')?.click()`);
   await waitUntil(`!!document.querySelector('#photo-form [name="location"]')`, 5000, "photo editor");
+  const dateField = await evaluate(`(() => {
+    const input = document.querySelector('#photo-form [name="takenAt"]');
+    return {
+      type: input?.type,
+      value: input?.value,
+      label: input?.closest('.field')?.querySelector('.field__label')?.textContent.trim()
+    };
+  })()`);
+  console.log("Photo editor date field:", JSON.stringify(dateField));
+  if (dateField.type !== "date" || dateField.value !== "2026-12-02" || !dateField.label.includes("拍摄日期")) {
+    throw new Error(`Photo editor should use a date-only field: ${JSON.stringify(dateField)}`);
+  }
   await evaluate(`(() => {
     const input = document.querySelector('#photo-form [name="location"]');
     input.value = '青岛 · 小麦岛';

@@ -1,11 +1,88 @@
+# Dependencies and tooling
 node_modules/
 .npm-cache/
-.chrome-profile/
-data/lumen-db.json
-data/lumen-db.json.*
-data/uploads/*
-!data/uploads/.gitkeep
+.pnpm-store/
+coverage/
+.nyc_output/
+
+# Local browser/test profiles and screenshots
+.chrome-profile*/
 screenshots/
 *.log
+*.tmp
+*.bak
+
+# OS / editor files
 .DS_Store
 Thumbs.db
+
+# Environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.local
+
+# Local databases
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+
+# Local account data and uploaded photos
+# The app creates the database, backups, and user uploads at runtime.
+data/*
+!data/uploads/
+data/uploads/*
+!data/uploads/.gitkeep
+
+# All image and local media files are ignored by default.
+# Only the generated demo assets and site icon below are deliberate exceptions.
+*.jpg
+*.jpeg
+*.jpe
+*.jfif
+*.png
+*.gif
+*.webp
+*.bmp
+*.tif
+*.tiff
+*.avif
+*.heic
+*.heif
+*.ico
+*.svg
+*.psd
+*.raw
+*.cr2
+*.cr3
+*.nef
+*.arw
+*.dng
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+
+# Deliberate source demo assets (12 generated seed images)
+!public/assets/seed/alpine.jpg
+!public/assets/seed/bloom.jpg
+!public/assets/seed/city.jpg
+!public/assets/seed/coast.jpg
+!public/assets/seed/dawn.jpg
+!public/assets/seed/dunes.jpg
+!public/assets/seed/forest.jpg
+!public/assets/seed/lake.jpg
+!public/assets/seed/meadow.jpg
+!public/assets/seed/road.jpg
+!public/assets/seed/snow.jpg
+!public/assets/seed/wave.jpg
+
+# Site icon
+!public/favicon.svg

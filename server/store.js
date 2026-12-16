@@ -13,6 +13,32 @@ fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const SESSION_TTL = 1000 * 60 * 60 * 24 * 30;
 
+export const ALBUM_COLOR_VALUES = [
+  "#ff4d6d",
+  "#ff8c1a",
+  "#ffd60a",
+  "#a3e635",
+  "#2dd4bf",
+  "#38bdf8",
+  "#a855f7",
+  "#ff5fc8",
+];
+
+const LEGACY_ALBUM_COLOR_VALUES = new Map([
+  ["#c86543", "#ff4d6d"],
+  ["#c79a4a", "#ff8c1a"],
+  ["#7f916b", "#a3e635"],
+  ["#5f9c95", "#2dd4bf"],
+  ["#6f88ad", "#38bdf8"],
+  ["#8c78a8", "#a855f7"],
+  ["#b56f7d", "#ff5fc8"],
+  ["#8b867d", "#ffd60a"],
+]);
+
+function isAlbumColor(value) {
+  return /^#[0-9a-f]{6}$/i.test(String(value || ""));
+}
+
 function createSeedDb() {
   const salt = randomBytes(16).toString("hex");
   const passwordHash = scryptSync("lumen123", salt, 64).toString("hex");
@@ -24,6 +50,7 @@ function createSeedDb() {
       userId: demoId,
       name: "北境回声",
       description: "穿过雾与雪的七天，风声比语言更清晰。",
+      color: "#38bdf8",
       createdAt: "2026-10-03T09:00:00+08:00",
       updatedAt: "2026-10-07T20:10:00+08:00",
     },
@@ -32,6 +59,7 @@ function createSeedDb() {
       userId: demoId,
       name: "海岸线以南",
       description: "潮汐退去以后，光留在了沙滩上。",
+      color: "#ff4d6d",
       createdAt: "2026-11-21T15:20:00+08:00",
       updatedAt: "2026-11-24T18:30:00+08:00",
     },
@@ -40,6 +68,7 @@ function createSeedDb() {
       userId: demoId,
       name: "在路上的光",
       description: "没有目的地的公路旅行，窗外一直有风。",
+      color: "#ff8c1a",
       createdAt: "2026-09-17T08:45:00+08:00",
       updatedAt: "2026-09-21T21:15:00+08:00",
     },
@@ -48,6 +77,7 @@ function createSeedDb() {
       userId: demoId,
       name: "夜行手记",
       description: "霓虹、雨水的反光，还有凌晨两点的城市。",
+      color: "#a855f7",
       createdAt: "2026-07-11T19:10:00+08:00",
       updatedAt: "2026-08-04T23:50:00+08:00",
     },
@@ -183,7 +213,7 @@ function createSeedDb() {
     title: photo.title,
     description: photo.description,
     price: photo.price,
-    takenAt: photo.takenAt,
+    takenAt: photo.takenAt.slice(0, 10),
     src: `/assets/seed/${photo.file}`,
     width: photo.width,
     height: photo.height,
@@ -209,6 +239,42 @@ function createSeedDb() {
   };
 }
 
+function toLocalDateString(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function normalizePhotoDates(database) {
+  let changed = 0;
+  for (const photo of database.photos) {
+    const dateOnly = toLocalDateString(photo.takenAt);
+    if (dateOnly && photo.takenAt !== dateOnly) {
+      photo.takenAt = dateOnly;
+      changed += 1;
+    }
+  }
+  return changed;
+}
+
+function normalizeAlbumColors(database) {
+  const counts = new Map();
+  let changed = 0;
+  for (const album of database.albums) {
+    const index = counts.get(album.userId) || 0;
+    const legacy = LEGACY_ALBUM_COLOR_VALUES.get(String(album.color || "").toLowerCase());
+    if (legacy) {
+      album.color = legacy;
+      changed += 1;
+    } else if (!isAlbumColor(album.color)) {
+      album.color = ALBUM_COLOR_VALUES[index % ALBUM_COLOR_VALUES.length];
+      changed += 1;
+    }
+    counts.set(album.userId, index + 1);
+  }
+  return changed;
+}
+
 function loadDb() {
   if (!fs.existsSync(DB_PATH)) {
     const seeded = createSeedDb();
@@ -221,6 +287,16 @@ function loadDb() {
       throw new Error("Unexpected database shape");
     }
     db.sessions = Array.isArray(db.sessions) ? db.sessions : [];
+    const dateMigrated = normalizePhotoDates(db);
+    const colorMigrated = normalizeAlbumColors(db);
+    if (dateMigrated || colorMigrated) {
+      const backup = `${DB_PATH}.before-data-migration-${Date.now()}`;
+      fs.writeFileSync(backup, fs.readFileSync(DB_PATH, "utf8"), "utf8");
+      fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2), "utf8");
+      console.log(
+        `Data migration: ${dateMigrated} photo dates normalized, ${colorMigrated} album colors assigned. Backup: ${backup}`,
+      );
+    }
     return db;
   } catch (error) {
     const backup = `${DB_PATH}.broken-${Date.now()}`;
@@ -277,6 +353,29 @@ export function createUser({ name, email, password }) {
   return user;
 }
 
+export function updateUserProfile(user, { name, email }) {
+  if (name !== undefined) user.name = name;
+  if (email !== undefined) user.email = email;
+  user.updatedAt = new Date().toISOString();
+  persist();
+  return user;
+}
+
+export function updateUserPassword(user, password, keepSessionToken) {
+  user.password = hashPassword(password);
+  user.updatedAt = new Date().toISOString();
+  db.sessions = db.sessions.filter((session) => session.userId !== user.id || session.token === keepSessionToken);
+  persist();
+  return user;
+}
+
+export function updateUserAvatar(user, avatar) {
+  user.avatar = avatar;
+  user.updatedAt = new Date().toISOString();
+  persist();
+  return user;
+}
+
 export function createSession(userId) {
   pruneSessions();
   const token = randomBytes(32).toString("base64url");
@@ -315,6 +414,7 @@ export function publicUser(user) {
     id: user.id,
     name: user.name,
     email: user.email,
+    avatar: user.avatar || null,
     createdAt: user.createdAt,
     initial: user.name.trim().slice(0, 1).toUpperCase(),
   };
@@ -336,13 +436,18 @@ export function getAlbum(userId, albumId) {
   return db.albums.find((album) => album.id === albumId && album.userId === userId);
 }
 
-export function createAlbum(userId, { name, description }) {
+export function createAlbum(userId, { name, description, color }) {
   const now = new Date().toISOString();
+  const albumCount = db.albums.filter((album) => album.userId === userId).length;
+  const albumColor = isAlbumColor(color)
+    ? String(color).toLowerCase()
+    : ALBUM_COLOR_VALUES[albumCount % ALBUM_COLOR_VALUES.length];
   const album = {
     id: `a_${randomUUID().slice(0, 12)}`,
     userId,
     name,
     description: description || "",
+    color: albumColor,
     coverPhotoId: null,
     createdAt: now,
     updatedAt: now,
@@ -355,6 +460,7 @@ export function createAlbum(userId, { name, description }) {
 export function updateAlbum(album, fields) {
   if (fields.name !== undefined) album.name = fields.name;
   if (fields.description !== undefined) album.description = fields.description;
+  if (fields.color !== undefined) album.color = fields.color;
   album.updatedAt = new Date().toISOString();
   persist();
   return album;
@@ -458,6 +564,7 @@ export function batchUpdatePhotos(userId, photoIds, fields) {
     if (photo.userId !== userId || !ids.has(photo.id)) continue;
     if (fields.price !== undefined) photo.price = fields.price;
     if (fields.takenAt !== undefined) photo.takenAt = fields.takenAt;
+    if (fields.location !== undefined) photo.location = fields.location;
     photo.updatedAt = now;
     if (photo.albumId) affectedAlbums.add(photo.albumId);
     updated += 1;
@@ -522,6 +629,7 @@ export function publicState(user) {
       id: album.id,
       name: album.name,
       description: album.description,
+      color: album.color,
       createdAt: album.createdAt,
       updatedAt: album.updatedAt,
       photoCount: albumPhotos.length,

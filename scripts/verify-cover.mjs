@@ -190,7 +190,7 @@ try {
       photos.push({
         dataUrl, name: seeds[i], title: '封面候选 ' + (i + 1),
         description: '', price: 0,
-        takenAt: '2026-12-0' + (i + 1) + 'T10:00:00+08:00',
+        takenAt: '2026-12-0' + (i + 1),
         width: 1600, height: 1100
       });
     }
@@ -216,47 +216,60 @@ try {
   console.log("Temporary cover album:", JSON.stringify(setup));
 
   await navigate(`${BASE}/?cover-check=2#/albums/${albumId}`, 900);
-  await evaluate(`document.querySelector('.photo-card__open[data-id="${targetPhotoId}"]')?.click()`);
-  await waitUntil(`!!document.querySelector('.editor-cover')`, 5000, "photo editor cover action");
-  const beforeButton = await evaluate(`(() => ({
-    text: document.querySelector('.editor-cover')?.textContent.trim(),
-    disabled: document.querySelector('.editor-cover')?.disabled
-  }))()`);
-  console.log("Cover button before:", JSON.stringify(beforeButton));
-  if (beforeButton.disabled || !beforeButton.text.includes("设为封面")) {
-    throw new Error(`Cover action should be available: ${JSON.stringify(beforeButton)}`);
+  const before = await evaluate(`(() => {
+    const actions = [...document.querySelectorAll('.photo-card__cover-action')];
+    const target = actions.find((node) => node.dataset.id === ${JSON.stringify(targetPhotoId)});
+    return {
+      actions: actions.length,
+      targetText: target?.textContent.trim(),
+      targetDisabled: target?.disabled,
+      targetFilled: target ? getComputedStyle(target.querySelector('svg')).fill : null,
+      modalOpen: !!document.querySelector('.modal-panel')
+    };
+  })()`);
+  console.log("Cover actions before:", JSON.stringify(before));
+  if (before.actions !== 2) throw new Error(`Every photo should show a cover action: ${JSON.stringify(before)}`);
+  if (before.targetDisabled || !before.targetText.includes("设为封面")) {
+    throw new Error(`Target photo cover action should be available: ${JSON.stringify(before)}`);
   }
-  await screenshot("46-set-cover-action");
+  if (before.targetFilled !== "none") throw new Error(`Non-cover star should be hollow: ${before.targetFilled}`);
+  await screenshot("46-set-cover-actions-grid");
 
-  await evaluate(`document.querySelector('.editor-cover')?.click()`);
-  await waitUntil(`document.querySelector('.editor-cover')?.disabled === true`, 10000, "cover saved");
-  await sleep(500);
-  const afterButton = await evaluate(`(() => ({
-    text: document.querySelector('.editor-cover')?.textContent.trim(),
-    disabled: document.querySelector('.editor-cover')?.disabled
-  }))()`);
-  console.log("Cover button after:", JSON.stringify(afterButton));
-  if (!afterButton.disabled || !afterButton.text.includes("当前封面")) {
-    throw new Error(`Cover action did not become current: ${JSON.stringify(afterButton)}`);
-  }
-
-  await evaluate(`document.querySelector('[data-action="close-modal"]')?.click()`);
+  await evaluate(`document.querySelector('.photo-card__cover-action[data-id="${targetPhotoId}"]')?.click()`);
+  await waitUntil(
+    `document.querySelector('.photo-card__cover-action[data-id="${targetPhotoId}"]')?.classList.contains('is-cover') === true`,
+    10000,
+    "direct cover action saved",
+  );
   await sleep(500);
   const after = await evaluate(`(async () => {
     const data = await fetch('/api/state').then((response) => response.json());
     const album = data.state.albums.find((entry) => entry.id === ${JSON.stringify(albumId)});
-    const marked = [...document.querySelectorAll('.photo-card__cover-mark')].map((node) => node.closest('.photo-card')?.querySelector('.photo-card__open')?.dataset.id);
+    const target = document.querySelector('.photo-card__cover-action[data-id="${targetPhotoId}"]');
+    const current = [...document.querySelectorAll('.photo-card__cover-action.is-cover')];
     return {
       coverPhotoId: album.coverPhotoId,
       coverSrc: album.cover,
-      marked,
-      heroSrc: document.querySelector('.album-hero__bg')?.getAttribute('src')
+      targetText: target?.textContent.trim(),
+      targetDisabled: target?.disabled,
+      targetFilled: target ? getComputedStyle(target.querySelector('svg')).fill : null,
+      currentCount: current.length,
+      currentId: current[0]?.dataset.id,
+      heroSrc: document.querySelector('.album-hero__bg')?.getAttribute('src'),
+      modalOpen: !!document.querySelector('.modal-panel')
     };
   })()`);
-  console.log("Album cover after:", JSON.stringify(after));
+  console.log("Album cover after direct click:", JSON.stringify(after));
   if (after.coverPhotoId !== targetPhotoId) throw new Error("Album coverPhotoId was not updated");
   if (after.coverSrc !== targetSrc || after.heroSrc !== targetSrc) throw new Error("Album cover image did not update");
-  if (!after.marked.includes(targetPhotoId)) throw new Error("Cover badge is missing from the selected photo");
+  if (!after.targetDisabled || !after.targetText.includes("封面")) {
+    throw new Error(`Cover star did not become current: ${JSON.stringify(after)}`);
+  }
+  if (after.targetFilled === "none") throw new Error("Cover star did not become filled");
+  if (after.currentCount !== 1 || after.currentId !== targetPhotoId) {
+    throw new Error(`Expected exactly one filled cover star: ${JSON.stringify(after)}`);
+  }
+  if (after.modalOpen) throw new Error("Direct cover click must not open the photo editor");
   await screenshot("47-album-cover-updated");
 
   console.log("Browser errors:", browserErrors.length ? JSON.stringify(browserErrors, null, 2) : "none");
