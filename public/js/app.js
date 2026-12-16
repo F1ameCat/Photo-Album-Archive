@@ -1055,7 +1055,7 @@ function renderAuth(mode = app.authMode) {
           </label>
           <div class="form-error" role="alert"></div>
           <button class="btn btn--primary btn--block auth-submit" type="submit">${
-            register ? "创建我的拍立得档案" : "打开我的拍立得册"
+            register ? "创建我的拍立得档案" : "打开我的拍立得相册"
           } ${icon("arrowUpRight")}</button>
         </form>
 
@@ -1312,7 +1312,7 @@ function renderAlbumsPage() {
   return `<section class="page-head">
       <div class="page-head__copy">
         <p class="eyebrow">Underground idol cheki · ${new Date().getFullYear()}</p>
-        <h1 class="page-title">我的拍立得册</h1>
+        <h1 class="page-title">我的拍立得相册</h1>
         <p class="page-sub">把每一次地下舞台的心动收进册子里，让每个闪亮瞬间都有归处。</p>
       </div>
       <div class="page-head__actions">

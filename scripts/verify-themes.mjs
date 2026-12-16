@@ -208,7 +208,7 @@ try {
   ) {
     throw new Error(`Theme labels are wrong: ${JSON.stringify(initial.dotLabels)}`);
   }
-  if (initial.brandSub !== "Idol Cheki Archive" || initial.pageTitle !== "我的拍立得册" || !initial.pageSub?.includes("地下舞台")) {
+  if (initial.brandSub !== "Idol Cheki Archive" || initial.pageTitle !== "我的拍立得相册" || !initial.pageSub?.includes("地下舞台")) {
     throw new Error(`Idol cheki branding copy is incomplete: ${JSON.stringify(initial)}`);
   }
   if (initial.albumNameSize !== "18px") {
