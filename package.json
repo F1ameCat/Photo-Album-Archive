@@ -3,13 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "光屿 LUMEN · 私人影像相册与时间线",
+  "description": "光屿 CHEKI · 地下偶像拍立得档案馆与时间线",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "check": "node --check server/index.js && node --check server/store.js && node --check public/js/app.js"
+    "check": "node --check server/index.js && node --check server/store.js && node --check public/js/app.js && node --check public/js/theme-boot.js"
   }
 }

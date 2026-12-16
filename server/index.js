@@ -241,10 +241,10 @@ function validateAlbumId(userId, albumId, { optional = false } = {}) {
 }
 
 function validatePhotoIds(value) {
-  if (!Array.isArray(value) || value.length === 0) throw new HttpError(400, "请选择至少一张影像");
-  if (value.length > 100) throw new HttpError(400, "一次最多操作 100 张影像");
+  if (!Array.isArray(value) || value.length === 0) throw new HttpError(400, "请选择至少一张拍立得");
+  if (value.length > 100) throw new HttpError(400, "一次最多操作 100 张拍立得");
   const ids = [...new Set(value.filter((id) => typeof id === "string" && id))];
-  if (!ids.length) throw new HttpError(400, "请选择至少一张影像");
+  if (!ids.length) throw new HttpError(400, "请选择至少一张拍立得");
   return ids;
 }
 
@@ -409,10 +409,10 @@ async function handleAlbums(req, res, url) {
     const album = getAlbum(user.id, decodeURIComponent(coverMatch[1]));
     if (!album) throw new HttpError(404, "找不到这个相册");
     const body = await readJson(req);
-    const photoId = cleanText(body.photoId, { field: "封面照片", max: 80, required: true });
+    const photoId = cleanText(body.photoId, { field: "封面拍立得", max: 80, required: true });
     const photo = getPhoto(user.id, photoId);
-    if (!photo) throw new HttpError(404, "找不到这张影像");
-    if (photo.albumId !== album.id) throw new HttpError(400, "只能选择这本相册中的影像作为封面");
+    if (!photo) throw new HttpError(404, "找不到这张拍立得");
+    if (photo.albumId !== album.id) throw new HttpError(400, "只能选择这本相册中的拍立得作为封面");
     setAlbumCover(album, photo);
     sendJson(res, 200, { state: publicState(user) });
     return true;
@@ -472,17 +472,17 @@ async function handlePhotos(req, res, url) {
     const body = await readJson(req, MAX_BODY_BYTES);
     const albumId = validateAlbumId(user.id, body.albumId, { optional: true });
     if (!Array.isArray(body.photos) || body.photos.length === 0) {
-      throw new HttpError(400, "请选择要上传的照片");
+      throw new HttpError(400, "请选择要上传的拍立得");
     }
-    if (body.photos.length > 12) throw new HttpError(400, "一次最多上传 12 张照片");
+    if (body.photos.length > 12) throw new HttpError(400, "一次最多上传 12 张拍立得");
     const prepared = [];
     for (const item of body.photos) {
       const { buffer, extension } = decodeImageData(item.dataUrl);
       const title =
-        cleanText(item.title, { field: "影像名称", max: 80 }) ||
+        cleanText(item.title, { field: "拍立得名称", max: 80 }) ||
         cleanText(item.name, { field: "文件名", max: 120 }).replace(/\.[^.]+$/, "") ||
-        "未命名影像";
-      const description = cleanText(item.description, { field: "影像简介", max: 600 });
+        "未命名拍立得";
+      const description = cleanText(item.description, { field: "拍立得简介", max: 600 });
       const location = cleanText(item.location, { field: "拍摄地点", max: 120 });
       const price = cleanPrice(item.price);
       const takenAt = cleanDate(item.takenAt || new Date());
@@ -531,7 +531,7 @@ async function handlePhotos(req, res, url) {
     const photoIds = validatePhotoIds(body.ids);
     const targetAlbumId = validateAlbumId(user.id, body.albumId, { optional: true });
     const ownedIds = new Set(userPhotos(user.id).map((photo) => photo.id));
-    if (photoIds.some((id) => !ownedIds.has(id))) throw new HttpError(404, "部分影像不存在");
+    if (photoIds.some((id) => !ownedIds.has(id))) throw new HttpError(404, "部分拍立得不存在");
     const moved = movePhotos(user.id, photoIds, targetAlbumId);
     sendJson(res, 200, { moved, state: publicState(user) });
     return true;
@@ -542,7 +542,7 @@ async function handlePhotos(req, res, url) {
     const body = await readJson(req);
     const photoIds = validatePhotoIds(body.ids);
     const ownedIds = new Set(userPhotos(user.id).map((photo) => photo.id));
-    if (photoIds.some((id) => !ownedIds.has(id))) throw new HttpError(404, "部分影像不存在");
+    if (photoIds.some((id) => !ownedIds.has(id))) throw new HttpError(404, "部分拍立得不存在");
     const deleted = deletePhotos(user.id, photoIds);
     sendJson(res, 200, { deleted, state: publicState(user) });
     return true;
@@ -562,7 +562,7 @@ async function handlePhotos(req, res, url) {
       throw new HttpError(400, "请至少选择价格、拍摄日期或地点中的一项进行修改");
     }
     const ownedIds = new Set(userPhotos(user.id).map((photo) => photo.id));
-    if (photoIds.some((id) => !ownedIds.has(id))) throw new HttpError(404, "部分影像不存在");
+    if (photoIds.some((id) => !ownedIds.has(id))) throw new HttpError(404, "部分拍立得不存在");
     const updated = batchUpdatePhotos(user.id, photoIds, fields);
     sendJson(res, 200, { updated, state: publicState(user) });
     return true;
@@ -573,7 +573,7 @@ async function handlePhotos(req, res, url) {
     if (req.method !== "POST") throw new HttpError(405, "不支持这个操作");
     const { user } = requireUser(req);
     const photo = getPhoto(user.id, decodeURIComponent(imageMatch[1]));
-    if (!photo) throw new HttpError(404, "找不到这张影像");
+    if (!photo) throw new HttpError(404, "找不到这张拍立得");
     const body = await readJson(req, 40 * 1024 * 1024);
     const { buffer, extension } = decodeImageData(body.dataUrl);
     const width = Number(body.width);
@@ -623,16 +623,16 @@ async function handlePhotos(req, res, url) {
   if (!match) return false;
   const { user } = requireUser(req);
   const photo = getPhoto(user.id, decodeURIComponent(match[1]));
-  if (!photo) throw new HttpError(404, "找不到这张影像");
+  if (!photo) throw new HttpError(404, "找不到这张拍立得");
 
   if (req.method === "PATCH") {
     const body = await readJson(req);
     const fields = {};
     if (body.title !== undefined) {
-      fields.title = cleanText(body.title, { field: "影像名称", max: 80, required: true });
+      fields.title = cleanText(body.title, { field: "拍立得名称", max: 80, required: true });
     }
     if (body.description !== undefined) {
-      fields.description = cleanText(body.description, { field: "影像简介", max: 600 });
+      fields.description = cleanText(body.description, { field: "拍立得简介", max: 600 });
     }
     if (body.location !== undefined) {
       fields.location = cleanText(body.location, { field: "拍摄地点", max: 120 });
@@ -715,7 +715,7 @@ function serveStatic(req, res, url) {
   const pathname = url.pathname;
   if (pathname.startsWith("/uploads/")) {
     if (!currentUser(req)) {
-      sendError(res, new HttpError(401, "请先登录后查看影像"));
+      sendError(res, new HttpError(401, "请先登录后查看拍立得"));
       return;
     }
     const filename = path.basename(pathname);

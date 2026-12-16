@@ -9,7 +9,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo Starting Lumen Gallery at http://127.0.0.1:4173
+echo Starting LUMEN CHEKI at http://127.0.0.1:4173
 start "" powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Start-Process 'http://127.0.0.1:4173'"
 node server/index.js
 echo.

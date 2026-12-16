@@ -10,6 +10,41 @@ const ALBUM_COLUMNS_KEY = "lumen.albumColumns";
 const PHOTO_COLUMNS_KEY = "lumen.photoColumns";
 const TIMELINE_COLUMNS_KEY = "lumen.timelineColumns";
 const SHOW_VALUES_KEY = "lumen.showValues";
+const THEME_KEY = "lumen.theme";
+const ALBUM_SORT_KEY = "lumen.albumSort";
+const ALBUM_SORT_DIR_KEY = "lumen.albumSortDir";
+const ALBUM_SORT_OPTIONS = [
+  { id: "firstSeen", label: "初见时间", defaultDirection: "asc" },
+  { id: "photoCount", label: "拍立得数量", defaultDirection: "desc" },
+  { id: "name", label: "名称首字母", defaultDirection: "asc" },
+];
+
+const THEMES = [
+  { id: "soda", label: "草莓苏打", colors: ["#ff5c8a", "#ffd166", "#58c9d8"], themeColor: "#261438" },
+  { id: "lemon", label: "柠檬舞台", colors: ["#ff7b1c", "#ffe66d", "#1ec8b8"], themeColor: "#102f39" },
+  { id: "mint", label: "薄荷电波", colors: ["#ff4fa3", "#a78bfa", "#56c8f5"], themeColor: "#21143a" },
+  { id: "sky", label: "晴空汽水", colors: ["#3aa8f5", "#9edcff", "#ffe680"], themeColor: "#12324a" },
+];
+
+function readStoredTheme() {
+  try {
+    const saved = window.localStorage.getItem(THEME_KEY);
+    return THEMES.some((theme) => theme.id === saved) ? saved : THEMES[0].id;
+  } catch {
+    return THEMES[0].id;
+  }
+}
+
+function themeById(id) {
+  return THEMES.find((theme) => theme.id === id) || THEMES[0];
+}
+
+function applyTheme(id = app.theme) {
+  const theme = themeById(id);
+  app.theme = theme.id;
+  document.documentElement.dataset.theme = theme.id;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme.themeColor);
+}
 
 const ALBUM_COLORS = [
   { value: "#ff4d6d", label: "草莓红" },
@@ -103,6 +138,38 @@ function readStoredFlag(key, fallback = true) {
   }
 }
 
+function albumSortOption(id) {
+  return ALBUM_SORT_OPTIONS.find((option) => option.id === id) || ALBUM_SORT_OPTIONS[0];
+}
+
+function readStoredAlbumSort() {
+  try {
+    const value = window.localStorage.getItem(ALBUM_SORT_KEY);
+    return ALBUM_SORT_OPTIONS.some((option) => option.id === value) ? value : ALBUM_SORT_OPTIONS[0].id;
+  } catch {
+    return ALBUM_SORT_OPTIONS[0].id;
+  }
+}
+
+function readStoredAlbumSortDir(sortId) {
+  try {
+    const value = window.localStorage.getItem(ALBUM_SORT_DIR_KEY);
+    if (value === "asc" || value === "desc") return value;
+    return albumSortOption(sortId).defaultDirection;
+  } catch {
+    return albumSortOption(sortId).defaultDirection;
+  }
+}
+
+function persistAlbumSort() {
+  try {
+    window.localStorage.setItem(ALBUM_SORT_KEY, app.albumSort);
+    window.localStorage.setItem(ALBUM_SORT_DIR_KEY, app.albumSortDir);
+  } catch {
+    /* storage can be unavailable */
+  }
+}
+
 function defaultAlbumColumns() {
   if (window.innerWidth <= 720) return 1;
   if (window.innerWidth <= 1180) return 2;
@@ -113,6 +180,8 @@ function defaultPhotoColumns() {
   return window.innerWidth <= 720 ? 2 : 3;
 }
 
+const initialAlbumSort = readStoredAlbumSort();
+
 const app = {
   user: null,
   albums: [],
@@ -120,13 +189,17 @@ const app = {
   authMode: "login",
   hasRendered: false,
   albumColumns: readStoredColumns(ALBUM_COLUMNS_KEY),
+  albumSort: initialAlbumSort,
+  albumSortDir: readStoredAlbumSortDir(initialAlbumSort),
   photoColumns: readStoredColumns(PHOTO_COLUMNS_KEY),
   timelineColumns: readStoredColumns(TIMELINE_COLUMNS_KEY),
   showValues: readStoredFlag(SHOW_VALUES_KEY, true),
+  theme: readStoredTheme(),
   albumView: "grid",
   albumTimelineSort: "desc",
   sort: "desc",
   timelineAlbum: "all",
+  placeFilter: "all",
   selectMode: false,
   rangeSelectMode: false,
   rangeAnchor: null,
@@ -180,6 +253,8 @@ const ICON_PATHS = {
   trash:
     '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6M14 11v6"/>',
   arrowUpRight: '<path d="M7 17 17 7M8 7h9v9"/>',
+  arrowUp: '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>',
+  arrowDown: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
   camera:
     '<path d="M14.5 4h-5L8 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-4Z"/><circle cx="12" cy="13" r="3.5"/>',
   mapPin:
@@ -245,7 +320,7 @@ function brandMark() {
 }
 
 function brandHtml() {
-  return `<span class="brand">${brandMark()}<span class="brand-copy"><span class="brand-name">光屿</span><span class="brand-sub">Lumen Archive</span></span></span>`;
+  return `<span class="brand">${brandMark()}<span class="brand-copy"><span class="brand-name">光屿</span><span class="brand-sub">Idol Cheki Archive</span></span></span>`;
 }
 
 /* ==========================================================================
@@ -334,6 +409,48 @@ function albumFirstTakenAt(album) {
   );
 }
 
+function sortAlbums(albums = app.albums, sortKey = app.albumSort, direction = app.albumSortDir) {
+  const byName = (a, b) =>
+    String(a.name || "").localeCompare(String(b.name || ""), "zh-CN", { numeric: true, sensitivity: "base" });
+  const dir = direction === "desc" ? -1 : 1;
+  const list = [...albums];
+  if (sortKey === "firstSeen") {
+    list.sort((a, b) => {
+      const aFirst = albumFirstTakenAt(a);
+      const bFirst = albumFirstTakenAt(b);
+      if (!aFirst && !bFirst) return byName(a, b);
+      if (!aFirst) return 1;
+      if (!bFirst) return -1;
+      return dir * aFirst.localeCompare(bFirst) || byName(a, b);
+    });
+  } else if (sortKey === "photoCount") {
+    list.sort((a, b) => {
+      const aCount = Number(a.photoCount) || 0;
+      const bCount = Number(b.photoCount) || 0;
+      return dir * (aCount - bCount) || byName(a, b);
+    });
+  } else {
+    list.sort((a, b) => dir * byName(a, b));
+  }
+  return list;
+}
+
+function albumSortDirectionLabel(sortKey = app.albumSort, direction = app.albumSortDir) {
+  if (sortKey === "firstSeen") return direction === "asc" ? "由早到晚" : "由近及远";
+  if (sortKey === "photoCount") return direction === "asc" ? "由少到多" : "由多到少";
+  return direction === "asc" ? "A–Z" : "Z–A";
+}
+
+function renderAlbumSortDirectionButton() {
+  const current = albumSortDirectionLabel(app.albumSort, app.albumSortDir);
+  const nextDirection = app.albumSortDir === "asc" ? "desc" : "asc";
+  const next = albumSortDirectionLabel(app.albumSort, nextDirection);
+  const label = `当前${current}，点击切换为${next}`;
+  return `<button class="icon-btn album-sort-dir" type="button" data-action="toggle-album-sort-dir" data-direction="${
+    app.albumSortDir
+  }" aria-label="${label}" title="${label}">${icon(app.albumSortDir === "asc" ? "arrowUp" : "arrowDown")}</button>`;
+}
+
 function localDateKey(value) {
   const { date } = dateParts(value);
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -376,6 +493,20 @@ function totalStats() {
 
 function totalDays(photos) {
   return new Set(photos.map((photo) => localDateKey(photo.takenAt))).size;
+}
+
+function photoLocationStats(photos = app.photos) {
+  const counts = new Map();
+  let unknown = 0;
+  for (const photo of photos) {
+    const location = String(photo.location || "").trim();
+    if (location) counts.set(location, (counts.get(location) || 0) + 1);
+    else unknown += 1;
+  }
+  const items = [...counts.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh-CN"));
+  return { items, unknown, unique: items.length, total: photos.length };
 }
 
 function groupPhotosByDay(photos) {
@@ -646,6 +777,7 @@ function getRoute() {
     if (album) return { name: "album", albumId: album.id };
   }
   if (raw.startsWith("/timeline")) return { name: "timeline" };
+  if (raw.startsWith("/places")) return { name: "places" };
   if (raw.startsWith("/account")) return { name: "account" };
   return { name: "albums" };
 }
@@ -669,6 +801,7 @@ function monthEnglish(value) {
 
 function pageTitleForRoute(route) {
   if (route.name === "timeline") return "时间线";
+  if (route.name === "places") return "地点";
   if (route.name === "album") return albumById(route.albumId)?.name || "相册";
   if (route.name === "account") return "账户设置";
   return "相册";
@@ -716,6 +849,13 @@ function applyState(state) {
   }
   if (app.timelineAlbum !== "all" && !app.albums.some((album) => album.id === app.timelineAlbum)) {
     app.timelineAlbum = "all";
+  }
+  if (app.placeFilter !== "all") {
+    const locations = new Set(app.photos.map((photo) => String(photo.location || "").trim()).filter(Boolean));
+    const hasUnknown = app.photos.some((photo) => !String(photo.location || "").trim());
+    if (app.placeFilter === "__none__" ? !hasUnknown : !locations.has(app.placeFilter)) {
+      app.placeFilter = "all";
+    }
   }
 }
 
@@ -838,6 +978,7 @@ function confirmAction({ title, message, confirmLabel = "确认删除", danger =
    ========================================================================== */
 
 function renderAuth(mode = app.authMode) {
+  applyTheme();
   app.authMode = mode;
   app.hasRendered = false;
   app.sidebarOpen = false;
@@ -849,20 +990,20 @@ function renderAuth(mode = app.authMode) {
   const register = mode === "register";
 
   appRoot.innerHTML = `<div class="auth-page">
-    <section class="auth-visual" aria-label="光屿影像档案馆">
+    <section class="auth-visual" aria-label="光屿偶像拍立得档案馆">
       <img class="auth-visual__image" src="/assets/seed/dawn.jpg" alt="" />
       <div class="auth-visual__overlay"></div>
       <div class="auth-visual__top">
         <div class="auth-brand">${brandHtml()}</div>
-        <span class="auth-visual__index">No. 001 / Private</span>
+        <span class="auth-visual__index">No. 001 / Cheki</span>
       </div>
       <div class="auth-visual__body">
-        <p class="auth-quote__number">A quiet place for everything you have seen.</p>
-        <h2 class="auth-quote__text">把光，<br />留在<em>时间</em>里。</h2>
+        <p class="auth-quote__number">A bright place for every underground stage memory.</p>
+        <h2 class="auth-quote__text">把心动，<br />收进<em>拍立得</em>里。</h2>
         <div class="auth-quote__line"></div>
         <div class="auth-quote__foot">
-          <p class="auth-quote__caption">这里收藏的不是文件，<br />而是你曾认真看过的世界。</p>
-          <span class="auth-coords">22°19′N / 114°10′E<br />LUMEN ARCHIVE — EST. 2026</span>
+          <p class="auth-quote__caption">这里收藏的不是文件，<br />而是每一次地下舞台相遇的心动。</p>
+          <span class="auth-coords">IDOL STAGE / CHEKI DIARY<br />LUMEN CHEKI — EST. 2026</span>
         </div>
       </div>
     </section>
@@ -879,12 +1020,12 @@ function renderAuth(mode = app.authMode) {
           }" data-action="auth-mode" data-mode="register">创建账号</button>
         </div>
 
-        <p class="eyebrow eyebrow--plain">${register ? "Begin your archive" : "Welcome back"}</p>
-        <h1 class="auth-title">${register ? "建立你的<br /><em>影像档案</em>" : "回到你的<br /><em>光屿</em>"}</h1>
+        <p class="eyebrow eyebrow--plain">${register ? "Start your idol diary" : "Welcome back, fan"}</p>
+        <h1 class="auth-title">${register ? "建立你的<br /><em>拍立得档案</em>" : "翻开你的<br /><em>拍立得册</em>"}</h1>
         <p class="auth-sub">${
           register
-            ? "创建一个只属于你的私人空间，收藏照片、记录价格，并让每一个时刻重新排列。"
-            : "登录以继续整理影像、补充故事，并在时间线上重新遇见那些光。"
+            ? "创建只属于你的应援空间，收藏地下偶像拍立得、记录价格与相遇日期，把每一次舞台心动整理成册。"
+            : "登录后继续整理拍立得、补充故事，并在时间线和地点里重新遇见那些地下舞台的心动。"
         }</p>
 
         <form class="auth-form" id="auth-form" data-mode="${mode}" novalidate>
@@ -914,7 +1055,7 @@ function renderAuth(mode = app.authMode) {
           </label>
           <div class="form-error" role="alert"></div>
           <button class="btn btn--primary btn--block auth-submit" type="submit">${
-            register ? "创建我的影像档案" : "进入我的档案馆"
+            register ? "创建我的拍立得档案" : "打开我的拍立得册"
           } ${icon("arrowUpRight")}</button>
         </form>
 
@@ -924,14 +1065,14 @@ function renderAuth(mode = app.authMode) {
             : `<div class="auth-divider">或体验一下</div>
               <div class="auth-demo">
                 <span class="auth-demo__copy">
-                  <span class="auth-demo__title">演示账号，已备好 4 本相册与 12 张影像</span>
+                  <span class="auth-demo__title">演示账号，已备好示例相册与拍立得</span>
                   <span class="auth-demo__credentials">demo@lumen.app · lumen123</span>
                 </span>
                 <button class="auth-demo__button" type="button" data-action="fill-demo">一键填入</button>
               </div>`
         }
 
-        <p class="auth-footnote">${register ? "创建账号即表示你同意仅将本空间用于私人影像整理。" : "你的影像仅保存在这台设备的本地数据目录中。"}</p>
+        <p class="auth-footnote">${register ? "创建账号即表示你同意仅将本空间用于私人拍立得整理。" : "你的拍立得与应援记录仅保存在这台设备的本地数据目录中。"}</p>
         <p class="auth-switch">${register ? "已经有账号？" : "第一次来？"}<button type="button" data-action="auth-mode" data-mode="${
           register ? "login" : "register"
         }">${register ? "直接登录" : "创建账号"}</button></p>
@@ -962,7 +1103,7 @@ async function handleAuthSubmit(form) {
     }
     render();
     showToast(
-      mode === "register" ? "你的影像档案馆已经准备好了。" : `欢迎回来，${app.user.name}。`,
+      mode === "register" ? "你的偶像拍立得档案馆已经准备好了。" : `欢迎回来，${app.user.name}。`,
       "success",
       mode === "register" ? "档案已建立" : "已登录",
     );
@@ -1005,6 +1146,20 @@ function renderUserMenu(variant) {
           } aria-label="显示价值" />
           <span class="avatar-menu__switch" aria-hidden="true"></span>
         </label>
+        <div class="avatar-menu__themes">
+          <span class="avatar-menu__themes-label">${icon("sparkles")}<span>整体配色</span></span>
+          <div class="avatar-menu__theme-dots" role="group" aria-label="整体配色方案">
+            ${THEMES.map(
+              (theme) => `<button class="theme-dot ${app.theme === theme.id ? "is-active" : ""}" type="button" data-action="set-theme" data-theme="${
+                theme.id
+              }" title="${theme.label}" aria-label="切换到${theme.label}配色" aria-pressed="${
+                app.theme === theme.id
+              }" style="--dot-a:${theme.colors[0]};--dot-b:${theme.colors[1]};--dot-c:${theme.colors[2]}">
+                <span></span>
+              </button>`,
+            ).join("")}
+          </div>
+        </div>
       </div>
     </div>
   </div>`;
@@ -1018,6 +1173,7 @@ function closeUserMenus() {
 }
 
 function render() {
+  applyTheme();
   if (!app.user) {
     renderAuth(app.authMode);
     return;
@@ -1027,20 +1183,30 @@ function render() {
   app.sidebarOpen = document.body.classList.contains("sidebar-open");
   let content = "";
   if (route.name === "timeline") content = renderTimelinePage();
+  else if (route.name === "places") content = renderPlacesPage();
   else if (route.name === "album") content = renderAlbumPage(albumById(route.albumId));
   else if (route.name === "account") content = renderAccountPage();
   else content = renderAlbumsPage();
 
-  const activeNav = route.name === "timeline" ? "timeline" : route.name === "albums" || route.name === "album" ? "albums" : "";
+  const activeNav =
+    route.name === "timeline"
+      ? "timeline"
+      : route.name === "places"
+        ? "places"
+        : route.name === "albums" || route.name === "album"
+          ? "albums"
+          : "";
   const activeAlbumId = route.name === "album" ? route.albumId : null;
   const crumbLabel =
     route.name === "timeline"
       ? "时间线"
-      : route.name === "album"
-        ? "相册详情"
-        : route.name === "account"
-          ? "账户设置"
-          : "相册";
+      : route.name === "places"
+        ? "地点"
+        : route.name === "album"
+          ? "相册详情"
+          : route.name === "account"
+            ? "账户设置"
+            : "相册";
   const selectionDock =
     route.name === "album" && app.albumView !== "timeline" && app.selection.size > 0
       ? renderSelectionDock()
@@ -1060,6 +1226,9 @@ function render() {
             <a class="nav-link ${activeNav === "timeline" ? "is-active" : ""}" href="#/timeline">
               ${icon("timeline")}<span>时间线</span><span class="nav-count">${app.photos.length}</span>
             </a>
+            <a class="nav-link ${activeNav === "places" ? "is-active" : ""}" href="#/places">
+              ${icon("mapPin")}<span>地点</span><span class="nav-count">${photoLocationStats().unique}</span>
+            </a>
           </nav>
           <button class="side-create" type="button" data-action="create-album">${icon("plus")}新建相册</button>
         </div>
@@ -1070,7 +1239,6 @@ function render() {
             ${
               app.albums.length
                 ? app.albums
-                    .slice(0, 5)
                     .map(
                       (album) => `<a class="mini-album ${
                         album.id === activeAlbumId ? "is-active" : ""
@@ -1081,13 +1249,13 @@ function render() {
                       </a>`,
                     )
                     .join("")
-                : `<p class="mini-empty">还没有相册。创建第一本，把光收进来。</p>`
+                : `<p class="mini-empty">还没有相册。创建第一本，把心动收进来。</p>`
             }
           </div>
         </div>
 
         <div class="side-foot">
-          <div class="archive-note">${icon("shield")}<span>私人档案 · 数据仅保存在本地</span></div>
+          <div class="archive-note">${icon("shield")}<span>地下应援档案 · 数据仅保存在本地</span></div>
           <div class="account">
             ${renderUserMenu("side")}
             <span class="account__copy">
@@ -1110,7 +1278,7 @@ function render() {
             "menu",
           )}</button>
           <span class="mobile-brand">${icon("sun")}光屿</span>
-          <span class="crumb"><span>光屿档案</span>${icon("chevronRight")}<strong>${escapeHtml(
+          <span class="crumb"><span>光屿 CHEKI</span>${icon("chevronRight")}<strong>${escapeHtml(
             crumbLabel,
           )}</strong></span>
         </div>
@@ -1125,7 +1293,7 @@ function render() {
   </div>`;
 
   updateTimelineLocationSummaries();
-  document.title = `${pageTitleForRoute(route)} · 光屿 LUMEN`;
+  document.title = `${pageTitleForRoute(route)} · 光屿 CHEKI`;
   document.body.classList.toggle("sidebar-open", app.sidebarOpen);
   app.hasRendered = true;
 }
@@ -1137,14 +1305,15 @@ function render() {
 function renderAlbumsPage() {
   const stats = totalStats();
   const hasAlbums = app.albums.length > 0;
+  const sortedAlbums = sortAlbums(app.albums, app.albumSort);
   const albumColumns = resolvedAlbumColumns(stats.albums);
   const allAlbumsVisible = hasAlbums && albumColumns >= stats.albums;
 
   return `<section class="page-head">
       <div class="page-head__copy">
-        <p class="eyebrow">Private collection · ${new Date().getFullYear()}</p>
-        <h1 class="page-title">我的相册</h1>
-        <p class="page-sub">把喜欢的影像收进册子里，让每一次凝视都有归处。</p>
+        <p class="eyebrow">Underground idol cheki · ${new Date().getFullYear()}</p>
+        <h1 class="page-title">我的拍立得册</h1>
+        <p class="page-sub">把每一次地下舞台的心动收进册子里，让每个闪亮瞬间都有归处。</p>
       </div>
       <div class="page-head__actions">
         <button class="btn btn--primary" type="button" data-action="create-album">${icon("plus")}<span>新建相册</span></button>
@@ -1153,9 +1322,9 @@ function renderAlbumsPage() {
 
     <section class="summary" aria-label="档案概况">
       <div class="summary__total" data-value-sensitive>
-        <span class="summary__label">${icon("sparkles")}影像总值 · Collection value</span>
+        <span class="summary__label">${icon("sparkles")}拍立得总值 · Cheki value</span>
         <p class="summary__value"><small>¥</small>${formatMoney(stats.total)}</p>
-        <p class="summary__note">${stats.photos ? "全部相册中影像价格之和" : "上传并标价后，会在这里汇总"}</p>
+        <p class="summary__note">${stats.photos ? "全部相册中拍立得价格之和" : "上传并标价后，会在这里汇总"}</p>
       </div>
       <div class="summary__stat">
         <span class="summary__stat-value">${stats.albums}<span>本</span></span>
@@ -1163,11 +1332,11 @@ function renderAlbumsPage() {
       </div>
       <div class="summary__stat">
         <span class="summary__stat-value">${stats.photos}<span>张</span></span>
-        <span class="summary__stat-label">珍藏影像</span>
+        <span class="summary__stat-label">珍藏拍立得</span>
       </div>
       <div class="summary__stat">
         <span class="summary__stat-value">${stats.days}<span>天</span></span>
-        <span class="summary__stat-label">被记录的拍摄日</span>
+        <span class="summary__stat-label">记录心动的日子</span>
       </div>
     </section>
 
@@ -1176,7 +1345,15 @@ function renderAlbumsPage() {
       ${
         hasAlbums
           ? `<div class="album-view-tools">
-              <span class="section-note album-sort-note">按最近更新排序</span>
+              <div class="album-sort-controls">
+                <select class="select album-sort-select" id="album-sort" aria-label="相册排序方式" title="相册排序方式">
+                  ${ALBUM_SORT_OPTIONS.map(
+                    (option) =>
+                      `<option value="${option.id}" ${app.albumSort === option.id ? "selected" : ""}>${option.label}</option>`,
+                  ).join("")}
+                </select>
+                ${renderAlbumSortDirectionButton()}
+              </div>
               ${renderPreviewSlider({
                 id: "album-density",
                 label: "预览尺寸",
@@ -1185,7 +1362,7 @@ function renderAlbumsPage() {
                 unit: "本",
               })}
             </div>`
-          : `<span class="section-note">按最近更新排序</span>`
+          : `<span class="section-note">按初见时间排序</span>`
       }
     </div>
 
@@ -1194,20 +1371,20 @@ function renderAlbumsPage() {
         ? `<div class="album-grid ${allAlbumsVisible ? "is-all" : ""}" style="--album-columns:${albumColumns};--album-gap:${albumGapForColumns(
             albumColumns,
           )}px">
-            ${app.albums.map((album, index) => renderAlbumCard(album, index)).join("")}
+            ${sortedAlbums.map((album, index) => renderAlbumCard(album, index)).join("")}
             <article class="album-card album-card--new ${allAlbumsVisible ? "is-hidden" : ""}" style="--i:${app.albums.length}">
               <button class="new-album" type="button" data-action="create-album">
                 <span class="new-album__icon">${icon("folderPlus")}</span>
                 <strong>新的相册</strong>
-                <span>为一组影像取一个名字，<br />安放一段完整的记忆。</span>
+                <span>为每一次舞台心动取一个名字，<br />安放一段闪亮的记忆。</span>
               </button>
             </article>
           </div>`
         : `<div class="empty-state">
             <div class="empty-state__art" aria-hidden="true"><span></span><span></span><span></span></div>
-            <h2>第一本相册，从一束光开始</h2>
-            <p>创建一本相册，上传照片，为它们补充名字、简介、价格与拍摄日期。</p>
-            <button class="btn btn--primary" type="button" data-action="create-album">${icon("plus")}创建第一本相册</button>
+            <h2>第一本拍立得册，从一次心动开始</h2>
+            <p>创建一本拍立得册，上传第一张应援拍立得，为它补充名字、简介、价格和相遇日期。</p>
+            <button class="btn btn--primary" type="button" data-action="create-album">${icon("plus")}创建第一本拍立得册</button>
           </div>`
     }`;
 }
@@ -1216,8 +1393,8 @@ function renderAlbumCard(album, index) {
   const firstTakenAt = albumFirstTakenAt(album);
   const firstSeenDays = firstTakenAt ? daysSince(firstTakenAt) : null;
   const cardLabel = firstTakenAt
-    ? `打开相册 ${album.name}，初见时间 ${formatDate(firstTakenAt)}，距今 ${firstSeenDays} 天，共 ${album.photoCount} 张影像`
-    : `打开相册 ${album.name}，暂未收录影像`;
+    ? `打开相册 ${album.name}，初见时间 ${formatDate(firstTakenAt)}，距今 ${firstSeenDays} 天，共 ${album.photoCount} 张拍立得`
+    : `打开相册 ${album.name}，暂未收录拍立得`;
   return `<a class="album-card" href="#/albums/${encodeURIComponent(album.id)}" style="--i:${index}" title="${escapeHtml(
     album.name,
   )}" aria-label="${escapeHtml(cardLabel)}">
@@ -1237,7 +1414,7 @@ function renderAlbumCard(album, index) {
                   <span><em>初见时间</em><time datetime="${escapeHtml(firstTakenAt)}">${formatDate(firstTakenAt)}</time></span>
                   <span><em>距今</em><strong>${firstSeenDays} 天</strong></span>
                 </p>`
-              : `<p class="album-card__cover-meta album-card__cover-meta--empty">尚未收录影像</p>`
+              : `<p class="album-card__cover-meta album-card__cover-meta--empty">尚未收录拍立得</p>`
           }
         </div>
         <span class="album-card__arrow" aria-hidden="true">${icon("arrowUpRight")}</span>
@@ -1246,7 +1423,7 @@ function renderAlbumCard(album, index) {
     <div class="album-card__body">
       <p class="album-card__desc">${escapeHtml(album.description || "尚未写下这本相册的简介。")}</p>
       <div class="album-card__foot">
-        <span class="album-card__meta">${album.photoCount ? `最近整理于 ${formatDate(album.updatedAt)}` : "等待加入影像"}</span>
+        <span class="album-card__meta">${album.photoCount ? `最近整理于 ${formatDate(album.updatedAt)}` : "等待加入拍立得"}</span>
         <span class="album-card__price" data-value-sensitive>${moneyHtml(album.totalPrice)}</span>
       </div>
     </div>
@@ -1257,9 +1434,9 @@ function renderAccountPage() {
   const user = app.user;
   return `<section class="page-head">
       <div class="page-head__copy">
-        <p class="eyebrow">Account archive</p>
+        <p class="eyebrow">Fan profile</p>
         <h1 class="page-title">账户设置</h1>
-        <p class="page-sub">管理头像、用户名、绑定邮箱与登录密码。</p>
+        <p class="page-sub">管理你的应援身份：头像、用户名、绑定邮箱与登录密码。</p>
       </div>
       <div class="page-head__actions">
         <a class="btn btn--ghost" href="#/albums">${icon("images")}<span>返回相册</span></a>
@@ -1271,7 +1448,7 @@ function renderAccountPage() {
         <div class="account-panel__head">
           <p class="modal-kicker">Profile</p>
           <h2>个人资料</h2>
-          <p>更新头像和账户身份信息。</p>
+          <p>更新头像、应援名与账户身份信息。</p>
         </div>
         <div class="account-avatar-row">
           <div class="account-avatar-preview">${userAvatarMarkup(user, "account-avatar")}</div>
@@ -1363,14 +1540,14 @@ function renderAlbumPage(album) {
       }
       <div class="album-hero__shade"></div>
       <div class="album-hero__top">
-        <span class="album-kicker">Vol. ${String(albumIndex + 1).padStart(2, "0")} · Private album</span>
+        <span class="album-kicker">Vol. ${String(albumIndex + 1).padStart(2, "0")} · Idol cheki album</span>
         <div class="album-hero__actions">
           <button class="btn btn--light btn--sm" type="button" data-action="edit-album" data-id="${escapeHtml(
             album.id,
           )}" aria-label="编辑相册信息">${icon("pencil")}<span>编辑相册</span></button>
           <button class="btn btn--accent btn--sm" type="button" data-action="open-upload" data-id="${escapeHtml(
             album.id,
-          )}">${icon("upload")}<span>上传影像</span></button>
+          )}">${icon("upload")}<span>上传拍立得</span></button>
         </div>
       </div>
       <div class="album-hero__content">
@@ -1382,18 +1559,18 @@ function renderAlbumPage(album) {
         </h1>
         <p class="album-hero__desc">${escapeHtml(album.description || "这本相册还没有简介。")}</p>
         <div class="album-hero__stats">
-          <span class="hero-stat"><strong>${photos.length}</strong><span>张影像</span></span>
+          <span class="hero-stat"><strong>${photos.length}</strong><span>张拍立得</span></span>
           <span class="hero-stat hero-stat--price" data-value-sensitive><strong>¥${formatMoney(
             album.totalPrice,
           )}</strong><span>相册总价</span></span>
-          <span class="hero-stat"><strong>${escapeHtml(formatAlbumRange(photos))}</strong><span>拍摄区间</span></span>
+          <span class="hero-stat"><strong>${escapeHtml(formatAlbumRange(photos))}</strong><span>相遇区间</span></span>
         </div>
       </div>
     </section>
 
     <div class="album-toolbar">
       <div class="toolbar-left">
-        <h2 class="toolbar-title">影像</h2>
+        <h2 class="toolbar-title">拍立得</h2>
         <span class="toolbar-count">${photos.length} 张${selectedCount ? ` · 已选 ${selectedCount} 张` : ""}</span>
       </div>
       <div class="toolbar-right">
@@ -1468,7 +1645,7 @@ function renderAlbumPage(album) {
           ? renderAlbumTimeline(photos)
           : `<div class="range-select-hint ${app.selectMode && app.rangeSelectMode ? "is-visible" : ""}">
               ${icon("info")}<span>${
-                app.rangeAnchor ? "已选定起点，请点击终点自动选择之间所有照片" : "区间选择：先点击起点，再点击终点"
+                app.rangeAnchor ? "已选定起点，请点击终点自动选择之间所有拍立得" : "区间选择：先点击起点，再点击终点"
               }</span>
             </div>
             <div class="photo-grid" style="--photo-columns:${photoColumns};--photo-gap:${previewGapForColumns(
@@ -1478,11 +1655,11 @@ function renderAlbumPage(album) {
             </div>`
         : `<div class="album-empty">
             <div class="album-empty__icon">${icon("camera")}</div>
-            <h2>这里还没有影像</h2>
-            <p>上传照片，为它写下名字、简介、价格和拍摄日期。所有影像都可以批量移动到另一本相册。</p>
+            <h2>这里还没有拍立得</h2>
+            <p>上传第一张应援拍立得，为它写下名字、简介、价格和相遇日期。</p>
             <button class="btn btn--primary" type="button" data-action="open-upload" data-id="${escapeHtml(
               album.id,
-            )}">${icon("upload")}上传第一张影像</button>
+            )}">${icon("upload")}上传第一张应援拍立得</button>
           </div>`
     }`;
 }
@@ -1500,10 +1677,10 @@ function renderAlbumTimeline(photos) {
   return `<section class="album-timeline" aria-label="相册时间线">
     <div class="album-timeline__head">
       <div>
-        <p class="eyebrow">Album chronology</p>
+        <p class="eyebrow">Cheki chronology</p>
         <h3>相册时间线</h3>
       </div>
-      <p class="album-timeline__note">${photos.length} 个瞬间 · ${groups.length} 个拍摄日 · ${escapeHtml(range)}</p>
+      <p class="album-timeline__note">${photos.length} 张拍立得 · ${groups.length} 个相遇日 · ${escapeHtml(range)}</p>
     </div>
     <div class="timeline-list album-timeline__list" style="--timeline-single-max:${timelineSingleMaxWidth(
       resolvedTimelineColumns(),
@@ -1536,7 +1713,7 @@ function renderPhotoCard(photo, index) {
     }
     <button class="photo-card__open" type="button" data-action="photo-card" data-id="${escapeHtml(
       photo.id,
-    )}" title="${escapeHtml(photo.title)}" aria-label="编辑影像 ${escapeHtml(photo.title)}">
+    )}" title="${escapeHtml(photo.title)}" aria-label="编辑拍立得 ${escapeHtml(photo.title)}">
       <span class="photo-card__media">
         <img class="photo-card__img" src="${escapeHtml(photo.src)}" alt="${escapeHtml(photo.title)}" loading="lazy" />
         <span class="photo-card__price" data-value-sensitive>${moneyHtml(photo.price)}</span>
@@ -1565,7 +1742,7 @@ function renderPhotoCard(photo, index) {
 function renderSelectionDock() {
   const selected = selectedPhotos();
   const total = calculateTotal(selected);
-  return `<div class="selection-dock" role="region" aria-label="已选影像操作">
+  return `<div class="selection-dock" role="region" aria-label="已选拍立得操作">
     <span class="selection-dock__count"><strong>${selected.length}</strong><span>张已选</span></span>
     <span class="selection-dock__sum" data-value-sensitive><span>所选总价</span><strong>¥${formatMoney(
       total,
@@ -1575,7 +1752,7 @@ function renderSelectionDock() {
       <button class="btn btn--light btn--sm" type="button" data-action="open-batch-edit" title="批量修改价格与拍摄日期">${icon(
         "pencil",
       )}<span>批量修改</span></button>
-      <button class="icon-btn" type="button" data-action="batch-delete" aria-label="删除所选影像" title="删除所选">${icon(
+      <button class="icon-btn" type="button" data-action="batch-delete" aria-label="删除所选拍立得" title="删除所选">${icon(
         "trash",
       )}</button>
       <button class="icon-btn selection-dock__close" type="button" data-action="clear-selection" aria-label="取消选择">${icon(
@@ -1588,6 +1765,108 @@ function renderSelectionDock() {
 /* ==========================================================================
    Timeline
    ========================================================================== */
+
+function renderPlacesPage() {
+  const locationStats = photoLocationStats();
+  let photos = app.photos.filter((photo) => {
+    const location = String(photo.location || "").trim();
+    if (app.placeFilter === "all") return true;
+    if (app.placeFilter === "__none__") return !location;
+    return location === app.placeFilter;
+  });
+  photos = [...photos].sort((a, b) => {
+    const delta = new Date(a.takenAt) - new Date(b.takenAt);
+    return app.sort === "asc" ? delta : -delta;
+  });
+  const groups = groupPhotosByDay(photos);
+  const timelineColumns = resolvedTimelineColumns();
+  const dayCount = groups.length;
+  const rangeText = photos.length
+    ? (() => {
+        const sorted = [...photos].sort((a, b) => new Date(a.takenAt) - new Date(b.takenAt));
+        const first = formatMonthYear(sorted[0].takenAt);
+        const last = formatMonthYear(sorted[sorted.length - 1].takenAt);
+        return first === last ? first : `${first} — ${last}`;
+      })()
+    : "等待第一束光";
+
+  const placeChip = (name, label, count, active) => `<button class="place-chip ${active ? "is-active" : ""}" type="button" data-action="set-place-filter" data-place="${escapeHtml(
+    name,
+  )}" aria-pressed="${active}" title="${escapeHtml(label)} ${count} 张">
+      ${icon("mapPin")}<span class="place-chip__name">${escapeHtml(label)}</span><span class="place-chip__count">${count}</span>
+    </button>`;
+
+  return `<section class="page-head">
+      <div class="page-head__copy">
+        <p class="eyebrow">Cheki places</p>
+        <h1 class="page-title">地点</h1>
+        <p class="page-sub">按拍立得里的相遇地点筛选，再沿着时间线重新展开那些心动。</p>
+      </div>
+      <div class="page-head__actions">
+        <a class="btn btn--ghost" href="#/timeline">${icon("timeline")}<span>查看时间线</span></a>
+      </div>
+    </section>
+
+    <section class="place-filter-panel" aria-label="按地点筛选拍立得">
+      <div class="place-filter-panel__head">
+        <div>
+          <p class="modal-kicker">Filter by place</p>
+          <h2>按相遇地点筛选</h2>
+        </div>
+        <span class="place-filter-panel__meta">${locationStats.unique} 个地点 · ${locationStats.total} 张拍立得</span>
+      </div>
+      <div class="place-filters" role="group" aria-label="拍摄地点">
+        <button class="place-chip ${app.placeFilter === "all" ? "is-active" : ""}" type="button" data-action="set-place-filter" data-place="all" aria-pressed="${
+          app.placeFilter === "all"
+        }">
+          ${icon("images")}<span class="place-chip__name">全部拍立得</span><span class="place-chip__count">${locationStats.total}</span>
+        </button>
+        ${locationStats.items
+          .map((item) => placeChip(item.name, item.name, item.count, app.placeFilter === item.name))
+          .join("")}
+        ${
+          locationStats.unknown
+            ? placeChip("__none__", "未记录地点", locationStats.unknown, app.placeFilter === "__none__")
+            : ""
+        }
+      </div>
+      ${
+        !locationStats.unique
+          ? `<p class="place-filter-panel__empty">${icon("info")}还没有拍立得填写相遇地点，可以在拍立得编辑中补充地点信息。</p>`
+          : ""
+      }
+    </section>
+
+    <div class="timeline-controls">
+      <span class="timeline-summary">${photos.length} 张拍立得 · ${dayCount} 个相遇日 · ${escapeHtml(rangeText)}</span>
+      <div class="timeline-controls__right">
+        ${renderTimelineDensitySlider("places-density", timelineColumns)}
+        <div class="segmented" role="group" aria-label="地点时间线排序">
+          <button class="seg-btn ${app.sort === "desc" ? "is-active" : ""}" type="button" data-action="set-sort" data-sort="desc">由近及远</button>
+          <button class="seg-btn ${app.sort === "asc" ? "is-active" : ""}" type="button" data-action="set-sort" data-sort="asc">由远及近</button>
+        </div>
+      </div>
+    </div>
+
+    ${
+      groups.length
+        ? `<div class="timeline-list" style="--timeline-single-max:${timelineSingleMaxWidth(
+            timelineColumns,
+          )}px">
+            ${groups.map((group, index) => renderTimelineGroup(group, index)).join("")}
+          </div>`
+        : `<div class="timeline-empty">
+            <div class="timeline-empty__icon">${icon("mapPin")}</div>
+            <h2>${app.photos.length ? "这个筛选下还没有拍立得" : "还没有按地点整理的拍立得"}</h2>
+            <p>${
+              app.photos.length
+                ? "换一个地点，或回到全部拍立得查看。"
+                : "上传拍立得并填写相遇地点后，它们会在这里按地点与日期展开。"
+            }</p>
+            <a class="btn btn--primary" href="#/albums">${icon("images")}前往相册</a>
+          </div>`
+    }`;
+}
 
 function renderTimelinePage() {
   let photos = app.photos.filter(
@@ -1612,9 +1891,9 @@ function renderTimelinePage() {
 
   return `<section class="page-head">
       <div class="page-head__copy">
-        <p class="eyebrow">Chronology of light</p>
+        <p class="eyebrow">Cheki chronology</p>
         <h1 class="page-title">时间线</h1>
-        <p class="page-sub">所有拍摄过的光，沿着时间从上往下安静展开。</p>
+        <p class="page-sub">所有拍立得，沿着相遇的日期从上往下闪亮展开。</p>
       </div>
       <div class="page-head__actions">
         <a class="btn btn--ghost" href="#/albums">${icon("images")}<span>查看相册</span></a>
@@ -1622,7 +1901,7 @@ function renderTimelinePage() {
     </section>
 
     <div class="timeline-controls">
-      <span class="timeline-summary">${photos.length} 个瞬间 · ${dayCount} 个拍摄日 · ${escapeHtml(rangeText)}</span>
+      <span class="timeline-summary">${photos.length} 张拍立得 · ${dayCount} 个相遇日 · ${escapeHtml(rangeText)}</span>
       <div class="timeline-controls__right">
         ${renderTimelineDensitySlider("timeline-density", timelineColumns)}
         <div class="segmented" role="group" aria-label="时间排序">
@@ -1655,11 +1934,11 @@ function renderTimelinePage() {
           </div>`
         : `<div class="timeline-empty">
             <div class="timeline-empty__icon">${icon("timeline")}</div>
-            <h2>${app.photos.length ? "这个相册还没有影像" : "时间还没有被记录"}</h2>
+            <h2>${app.photos.length ? "这个相册还没有拍立得" : "还没有遇见第一张拍立得"}</h2>
             <p>${
               app.photos.length
-                ? "换一个相册筛选，或到相册中上传新的影像。"
-                : "当你上传照片并填写拍摄日期，它们会在这里按日期依次展开。"
+                ? "换一个相册筛选，或到相册中上传新的拍立得。"
+                : "当你上传拍立得并填写日期，它们会在这里按相遇日期依次展开。"
             }</p>
             <a class="btn btn--primary" href="#/albums">${icon("images")}前往相册</a>
           </div>`
@@ -1694,7 +1973,7 @@ function renderTimelineGroup(group, groupIndex) {
       <span class="timeline-date__dot" aria-hidden="true"></span>
     </aside>
     <div class="timeline-content">
-      <div class="timeline-day-head"><span>${group.photos.length} 个瞬间</span></div>
+      <div class="timeline-day-head"><span>${group.photos.length} 张拍立得</span></div>
       ${
         locations.length
           ? `<div class="timeline-day-locations" data-timeline-locations hidden>
@@ -1721,7 +2000,7 @@ function renderTimelineCard(photo, index) {
   return `<article class="timeline-card" style="--i:${index}">
     <button class="timeline-card__open" type="button" data-action="open-photo" data-id="${escapeHtml(
       photo.id,
-    )}" aria-label="编辑影像 ${escapeHtml(photo.title)}">
+    )}" aria-label="编辑拍立得 ${escapeHtml(photo.title)}">
       <span class="timeline-card__media">
         <img class="timeline-card__img" src="${escapeHtml(photo.src)}" alt="${escapeHtml(
           photo.title,
@@ -1736,7 +2015,7 @@ function renderTimelineCard(photo, index) {
           }</span>
         </span>
         <span class="timeline-card__title">${escapeHtml(photo.title)}</span>
-        <span class="timeline-card__desc">${escapeHtml(photo.description || "还没有写下这段影像的故事。")}</span>
+        <span class="timeline-card__desc">${escapeHtml(photo.description || "还没有写下这段拍立得的故事。")}</span>
         ${
           photo.location
             ? `<span class="timeline-card__location">${icon("mapPin")}${escapeHtml(photo.location)}</span>`
@@ -1760,7 +2039,7 @@ function openAlbumModal(album = null) {
         <div class="modal-head__copy">
           <p class="modal-kicker">${editing ? "Edit album" : "New album"}</p>
           <h2 class="modal-title" id="album-modal-title">${editing ? "编辑相册" : "新建一本相册"}</h2>
-          <p class="modal-sub">${editing ? "修改相册的名字、颜色和简介，影像不会受到影响。" : "给这段记忆一个名字和颜色。创建后即可上传照片。"}</p>
+          <p class="modal-sub">${editing ? "修改相册的名字、颜色和简介，拍立得不会受到影响。" : "给这段记忆一个名字和颜色。创建后即可上传拍立得。"}</p>
         </div>
         <button class="modal-close" type="button" data-action="close-modal" aria-label="关闭">${icon("x")}</button>
       </div>
@@ -1789,7 +2068,7 @@ function openAlbumModal(album = null) {
                 album?.description || "",
               )}</textarea>
             </label>
-            <p class="modal-note">${icon("info")}相册总价会自动计算为相册内每张影像价格之和。</p>
+            <p class="modal-note">${icon("info")}相册总价会自动计算为相册内每张拍立得价格之和。</p>
             <div class="form-error" role="alert"></div>
           </div>
         </div>
@@ -1823,7 +2102,7 @@ function openAlbumColorModal(album) {
         <div class="modal-head__copy">
           <p class="modal-kicker">Album color</p>
           <h2 class="modal-title" id="album-color-modal-title">修改相册颜色</h2>
-          <p class="modal-sub">仅更新《${escapeHtml(album.name)}》的主题色，名称、简介与照片不会受到影响。</p>
+          <p class="modal-sub">仅更新《${escapeHtml(album.name)}》的主题色，名称、简介与拍立得不会受到影响。</p>
         </div>
         <button class="modal-close" type="button" data-action="close-modal" aria-label="关闭">${icon("x")}</button>
       </div>
@@ -1896,7 +2175,7 @@ async function handleAlbumSubmit(form) {
     closeOverlay({ force: true });
     if (!id && result.album) {
       location.hash = `#/albums/${encodeURIComponent(result.album.id)}`;
-      showToast(`《${result.album.name}》已经建好，可以开始放入影像了。`, "success", "相册已创建");
+      showToast(`《${result.album.name}》已经建好，可以开始放入拍立得了。`, "success", "相册已创建");
     } else {
       render();
       showToast("相册信息已更新。", "success", "已保存");
@@ -1926,7 +2205,7 @@ function openUploadModal(album) {
       <div class="modal-head">
         <div class="modal-head__copy">
           <p class="modal-kicker">Add images</p>
-          <h2 class="modal-title" id="upload-modal-title">上传影像</h2>
+          <h2 class="modal-title" id="upload-modal-title">上传拍立得</h2>
           <p class="modal-sub">一次最多 12 张。上传后可逐张编辑名称、简介、价格与拍摄日期，也可以旋转和裁剪图片。</p>
         </div>
         <button class="modal-close" type="button" data-action="close-modal" aria-label="关闭">${icon("x")}</button>
@@ -1945,25 +2224,25 @@ function openUploadModal(album) {
           <label class="dropzone" id="dropzone" for="upload-input">
             <input class="is-hidden" id="upload-input" type="file" accept="image/jpeg,image/png,image/webp" multiple />
             <span class="dropzone__icon">${icon("imagePlus")}</span>
-            <span class="dropzone__title">把照片放到这里，或 <em>点击选择</em></span>
-            <span class="dropzone__hint">支持 JPG / PNG / WebP · 单张不超过 16MB · 一次最多 12 张<br />照片会在浏览器中自动优化尺寸，不会降低观看质量。</span>
+            <span class="dropzone__title">把拍立得放到这里，或 <em>点击选择</em></span>
+            <span class="dropzone__hint">支持 JPG / PNG / WebP · 单张不超过 16MB · 一次最多 12 张<br />拍立得会在浏览器中自动优化尺寸，不会降低观看质量。</span>
           </label>
 
           <div class="upload-previews" id="upload-previews"></div>
 
           <div class="upload-progress" id="upload-progress">
-            <div class="upload-progress__copy"><span id="upload-progress-text">正在准备影像…</span><span id="upload-progress-percent">0%</span></div>
+            <div class="upload-progress__copy"><span id="upload-progress-text">正在准备拍立得…</span><span id="upload-progress-percent">0%</span></div>
             <div class="progress-track"><div class="progress-fill" id="upload-progress-fill"></div></div>
           </div>
           <div class="form-error" role="alert" style="margin-top:14px"></div>
         </div>
         <div class="modal-foot">
-          <span class="modal-note">${icon("shield")}影像将保存在本地，不会上传至第三方。</span>
+          <span class="modal-note">${icon("shield")}拍立得将保存在本地，不会上传至第三方。</span>
           <div class="modal-foot__right">
             <button class="btn btn--ghost btn--sm" type="button" data-action="close-modal">取消</button>
             <button class="btn btn--primary btn--sm" type="submit" id="upload-submit" disabled>${icon(
               "upload",
-            )}上传影像</button>
+            )}上传拍立得</button>
           </div>
         </div>
       </form>
@@ -2003,7 +2282,7 @@ function bindUploadEvents() {
 function addUploadFiles(files) {
   const remaining = 12 - app.uploadFiles.length;
   if (remaining <= 0) {
-    showToast("一次最多上传 12 张影像。", "error", "数量已满");
+    showToast("一次最多上传 12 张拍立得。", "error", "数量已满");
     return;
   }
   const valid = [];
@@ -2025,7 +2304,7 @@ function addUploadFiles(files) {
   }
   app.uploadFiles.push(...valid);
   if (files.length > remaining) {
-    showToast("超出 12 张的影像没有加入上传队列。", "info", "已截取前 12 张");
+    showToast("超出 12 张的拍立得没有加入上传队列。", "info", "已截取前 12 张");
   } else if (skipped) {
     showToast(`${skipped} 个文件不是支持的图片格式，已跳过。`, "info", "已跳过部分文件");
   }
@@ -2047,7 +2326,7 @@ function updateUploadUI() {
   if (targetCount) targetCount.textContent = `${count} / 12`;
   previews.classList.toggle("has-items", count > 0);
   previews.innerHTML = count
-    ? `<div class="upload-previews__head"><strong>已选择 ${count} 张影像</strong><button type="button" data-action="choose-files">继续添加</button></div>
+    ? `<div class="upload-previews__head"><strong>已选择 ${count} 张拍立得</strong><button type="button" data-action="choose-files">继续添加</button></div>
        <div class="upload-grid">${app.uploadFiles
          .map(
            (item, index) => `<article class="upload-item">
@@ -2065,7 +2344,7 @@ function updateUploadUI() {
   if (submit) {
     submit.disabled = count === 0 || app.uploadBusy;
     if (!app.uploadBusy) {
-      submit.innerHTML = `${icon("upload")}${count ? `上传 ${count} 张影像` : "上传影像"}`;
+      submit.innerHTML = `${icon("upload")}${count ? `上传 ${count} 张拍立得` : "上传拍立得"}`;
     }
   }
 }
@@ -2118,7 +2397,7 @@ async function compressPhoto(file) {
   context.imageSmoothingQuality = "high";
   context.drawImage(image, 0, 0, width, height);
   const dataUrl = canvas.toDataURL("image/jpeg", 0.88);
-  const title = file.name.replace(/\.[^.]+$/, "").slice(0, 80) || "未命名影像";
+  const title = file.name.replace(/\.[^.]+$/, "").slice(0, 80) || "未命名拍立得";
   return {
     dataUrl,
     name: file.name,
@@ -2242,17 +2521,17 @@ async function handleUploadSubmit(form, album) {
   app.uploadBusy = true;
   setFormError(form, "");
   setButtonBusy(submit, true, "正在处理");
-  setUploadProgress(5, "正在准备影像…");
+  setUploadProgress(5, "正在准备拍立得…");
   try {
     const prepared = [];
     for (let index = 0; index < files.length; index += 1) {
       setUploadProgress(
         8 + (index / files.length) * 45,
-        `正在优化第 ${index + 1} / ${files.length} 张影像…`,
+        `正在优化第 ${index + 1} / ${files.length} 张拍立得…`,
       );
       prepared.push(await compressPhoto(files[index].file));
     }
-    setUploadProgress(58, `正在上传 ${prepared.length} 张影像…`);
+    setUploadProgress(58, `正在上传 ${prepared.length} 张拍立得…`);
     const result = await api("/api/photos", {
       method: "POST",
       body: JSON.stringify({ albumId: album.id, photos: prepared }),
@@ -2263,9 +2542,9 @@ async function handleUploadSubmit(form, album) {
     closeOverlay({ force: true });
     render();
     showToast(
-      `《${album.name}》新增了 ${result.photos.length} 张影像。点击任意影像，可补充信息或旋转、裁剪图片。`,
+      `《${album.name}》新增了 ${result.photos.length} 张拍立得。点击任意拍立得，可补充信息或旋转、裁剪图片。`,
       "success",
-      "影像已上传",
+      "拍立得已上传",
     );
   } catch (error) {
     app.uploadBusy = false;
@@ -2308,7 +2587,7 @@ function openPhotoEditor(photoId) {
             <div class="modal-head__copy">
               <p class="modal-kicker">Edit image</p>
               <h2 class="modal-title" id="photo-editor-title">${escapeHtml(photo.title)}</h2>
-              <p class="modal-sub">${album ? `属于《${escapeHtml(album.name)}》` : "当前为未归档影像"}</p>
+              <p class="modal-sub">${album ? `属于《${escapeHtml(album.name)}》` : "当前为未归档拍立得"}</p>
             </div>
             <button class="modal-close" type="button" data-action="close-modal" aria-label="关闭">${icon("x")}</button>
           </div>
@@ -2325,7 +2604,7 @@ function openPhotoEditor(photoId) {
                 ${icon("chevronRight", "image-adjust-banner__chevron")}
               </button>
               <label class="field">
-                <span class="field__label">影像名称 ${charCounter(photo.title, 80).replace(
+                <span class="field__label">拍立得名称 ${charCounter(photo.title, 80).replace(
                   'class="char-count"',
                   'class="char-count" data-count-for="photo-title"',
                 )}</span>
@@ -2334,11 +2613,11 @@ function openPhotoEditor(photoId) {
                 )}" data-autofocus data-count-input="photo-title" />
               </label>
               <label class="field">
-                <span class="field__label">影像简介 ${charCounter(photo.description || "", 600).replace(
+                <span class="field__label">拍立得简介 ${charCounter(photo.description || "", 600).replace(
                   'class="char-count"',
                   'class="char-count" data-count-for="photo-description"',
                 )}</span>
-                <textarea class="textarea" name="description" maxlength="600" placeholder="这张影像背后的故事……" data-count-input="photo-description">${escapeHtml(
+                <textarea class="textarea" name="description" maxlength="600" placeholder="这张拍立得背后的故事……" data-count-input="photo-description">${escapeHtml(
                   photo.description || "",
                 )}</textarea>
               </label>
@@ -2390,7 +2669,7 @@ function openPhotoEditor(photoId) {
                 }
                 <button class="editor-delete" type="button" data-action="delete-photo" data-id="${escapeHtml(
                   photo.id,
-                )}">${icon("trash")}<span>删除这张影像</span></button>
+                )}">${icon("trash")}<span>删除这张拍立得</span></button>
               </div>
               <div class="editor-form__foot-right">
                 <button class="btn btn--ghost btn--sm" type="button" data-action="close-modal">取消</button>
@@ -2427,7 +2706,7 @@ async function handlePhotoSubmit(form) {
     applyState(result.state);
     closeOverlay({ force: true });
     render();
-    showToast("影像信息已更新，相册总价已重新计算。", "success", "已保存");
+    showToast("拍立得信息已更新，相册总价已重新计算。", "success", "已保存");
   } catch (error) {
     setFormError(form, error.message);
     setButtonBusy(button, false);
@@ -2442,7 +2721,7 @@ function loadImageFromSrc(src) {
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error("无法读取这张影像，请稍后重试。"));
+    image.onerror = () => reject(new Error("无法读取这张拍立得，请稍后重试。"));
     image.src = src;
   });
 }
@@ -2613,7 +2892,7 @@ function renderImageEditorLoading() {
       )}</button>
       <div class="image-editor-loading">
         <span class="spinner"></span>
-        <p id="image-loading-title">正在读取影像…</p>
+        <p id="image-loading-title">正在读取拍立得…</p>
       </div>
     </section>
   </div>`;
@@ -2995,7 +3274,7 @@ async function saveEditedImage() {
     refreshOpenPhotoEditor(photoId);
     closeImageEditor({ force: true });
     render();
-    showToast("照片的方向与构图已更新。", "success", "图片已调整");
+    showToast("拍立得的方向与构图已更新。", "success", "图片已调整");
   } catch (error) {
     imageEdit.busy = false;
     setButtonBusy(saveButton, false);
@@ -3021,7 +3300,7 @@ function openMoveModal() {
         <div class="modal-head__copy">
           <p class="modal-kicker">Batch move</p>
           <h2 class="modal-title" id="move-modal-title">移动到相册</h2>
-          <p class="modal-sub">已选择 ${selected.length} 张影像${
+          <p class="modal-sub">已选择 ${selected.length} 张拍立得${
             app.showValues ? `，合计 ¥${formatMoney(calculateTotal(selected))}` : ""
           }。选择新的归属相册。</p>
         </div>
@@ -3047,18 +3326,18 @@ function openMoveModal() {
                           "album-color-dot--inline",
                         )}${escapeHtml(album.name)}</strong><span>${
                           album.photoCount
-                        } 张影像${app.showValues ? ` · ¥${formatMoney(album.totalPrice)}` : ""}</span></span>
+                        } 张拍立得${app.showValues ? ` · ¥${formatMoney(album.totalPrice)}` : ""}</span></span>
                         <span class="album-option__radio">${icon("check")}</span>
                       </button>`,
                     )
                     .join("")
-                : `<p class="modal-note">${icon("info")}还没有其他相册，可以先创建一个相册，或把影像移出当前相册。</p>`
+                : `<p class="modal-note">${icon("info")}还没有其他相册，可以先创建一个相册，或把拍立得移出当前相册。</p>`
             }
             <button class="album-option album-option--none ${
               app.moveTarget === null ? "is-selected" : ""
             }" type="button" data-action="move-target" data-id="" aria-pressed="${app.moveTarget === null}">
               <span class="album-option__thumb">${icon("folder")}</span>
-              <span class="album-option__copy"><strong>移出相册</strong><span>保留影像，但不归入任何相册</span></span>
+              <span class="album-option__copy"><strong>移出相册</strong><span>保留拍立得，但不归入任何相册</span></span>
               <span class="album-option__radio">${icon("check")}</span>
             </button>
           </div>
@@ -3114,9 +3393,9 @@ async function handleMoveSubmit(form) {
     closeOverlay({ force: true });
     render();
     showToast(
-      album ? `已移动到《${album.name}》，相册总价已重新计算。` : "影像已移出相册，仍保留在档案中。",
+      album ? `已移动到《${album.name}》，相册总价已重新计算。` : "拍立得已移出相册，仍保留在档案中。",
       "success",
-      `已移动 ${result.moved} 张影像`,
+      `已移动 ${result.moved} 张拍立得`,
     );
   } catch (error) {
     setFormError(form, error.message);
@@ -3150,7 +3429,7 @@ function openBatchEditModal() {
           <h2 class="modal-title" id="batch-edit-title">${
             app.showValues ? "批量修改价格、日期与地点" : "批量修改日期与地点"
           }</h2>
-          <p class="modal-sub">已选择 ${selected.length} 张影像${
+          <p class="modal-sub">已选择 ${selected.length} 张拍立得${
             app.showValues ? `，合计 ¥${formatMoney(calculateTotal(selected))}` : ""
           }。勾选需要统一修改的项目。</p>
         </div>
@@ -3161,7 +3440,7 @@ function openBatchEditModal() {
           <div class="batch-selection-summary">
             <div class="batch-selection-summary__thumbs">${thumbnails}${more}</div>
             <div class="batch-selection-summary__copy">
-              <strong>${selected.length} 张影像</strong>
+              <strong>${selected.length} 张拍立得</strong>
               <span>修改后会立即同步相册总价与时间线</span>
             </div>
           </div>
@@ -3169,7 +3448,7 @@ function openBatchEditModal() {
           <div class="batch-option" data-batch-option="price" data-value-sensitive>
             <label class="batch-option__head">
               <input type="checkbox" data-batch-toggle="price" aria-label="批量修改价格" />
-              <span class="batch-option__copy"><strong>统一价格</strong><small>将所选影像的价格全部设为同一金额</small></span>
+              <span class="batch-option__copy"><strong>统一价格</strong><small>将所选拍立得的价格全部设为同一金额</small></span>
             </label>
             <div class="batch-option__control">
               <span class="price-shell"><span>¥</span><input class="input" type="number" name="price" min="0" step="0.01" inputmode="decimal" placeholder="输入统一价格" data-batch-input="price" disabled /></span>
@@ -3179,7 +3458,7 @@ function openBatchEditModal() {
           <div class="batch-option" data-batch-option="takenAt">
             <label class="batch-option__head">
               <input type="checkbox" data-batch-toggle="takenAt" aria-label="批量修改拍摄日期" />
-              <span class="batch-option__copy"><strong>统一拍摄日期</strong><small>将所选影像归入同一天</small></span>
+              <span class="batch-option__copy"><strong>统一拍摄日期</strong><small>将所选拍立得归入同一天</small></span>
             </label>
             <div class="batch-option__control">
               <input class="input" type="date" name="takenAt" value="${initialDate}" data-batch-input="takenAt" disabled />
@@ -3189,7 +3468,7 @@ function openBatchEditModal() {
           <div class="batch-option" data-batch-option="location">
             <label class="batch-option__head">
               <input type="checkbox" data-batch-toggle="location" aria-label="批量修改拍摄地点" />
-              <span class="batch-option__copy"><strong>统一拍摄地点</strong><small>将所选影像的拍摄地点全部设为同一地点</small></span>
+              <span class="batch-option__copy"><strong>统一拍摄地点</strong><small>将所选拍立得的拍摄地点全部设为同一地点</small></span>
             </label>
             <div class="batch-option__control">
               <span class="location-shell">
@@ -3201,11 +3480,11 @@ function openBatchEditModal() {
             </div>
           </div>
 
-          <p class="modal-note">${icon("info")}未勾选的项目会保留每张照片原来的值。<span data-value-sensitive>价格支持小数，</span>日期只记录年月日，地点选填。</p>
+          <p class="modal-note">${icon("info")}未勾选的项目会保留每张拍立得原来的值。<span data-value-sensitive>价格支持小数，</span>日期只记录年月日，地点选填。</p>
           <div class="form-error" role="alert"></div>
         </div>
         <div class="modal-foot">
-          <span class="modal-note">${icon("calendar")}这次操作会更新 ${selected.length} 张照片</span>
+          <span class="modal-note">${icon("calendar")}这次操作会更新 ${selected.length} 张拍立得</span>
           <div class="modal-foot__right">
             <button class="btn btn--ghost btn--sm" type="button" data-action="close-modal">取消</button>
             <button class="btn btn--primary btn--sm" type="submit" id="batch-edit-submit" disabled>应用到 ${selected.length} 张 ${icon(
@@ -3306,7 +3585,7 @@ async function handleBatchEditSubmit(form) {
     ]
       .filter(Boolean)
       .join("、");
-    showToast(`已更新 ${result.updated} 张影像的${changed}。`, "success", "批量修改完成");
+    showToast(`已更新 ${result.updated} 张拍立得的${changed}。`, "success", "批量修改完成");
   } catch (error) {
     setFormError(form, error.message);
     setButtonBusy(button, false);
@@ -3371,7 +3650,7 @@ async function deletePhotoFlow(photoId) {
   const photo = photoById(photoId);
   if (!photo) return;
   const ok = await confirmAction({
-    title: "删除这张影像？",
+    title: "删除这张拍立得？",
     message: `「${photo.title}」及其价格记录会一起被删除，相册总价将重新计算。此操作无法撤销。`,
     confirmLabel: "确认删除",
   });
@@ -3382,7 +3661,7 @@ async function deletePhotoFlow(photoId) {
     app.selection.delete(photoId);
     closeOverlay({ force: true });
     render();
-    showToast("影像已从档案中删除。", "success", "已删除");
+    showToast("拍立得已从档案中删除。", "success", "已删除");
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -3392,8 +3671,8 @@ async function batchDeleteFlow() {
   const selected = selectedPhotos();
   if (!selected.length) return;
   const ok = await confirmAction({
-    title: `删除所选 ${selected.length} 张影像？`,
-    message: "这些影像及其价格记录会一起被删除，相关相册总价将重新计算。此操作无法撤销。",
+    title: `删除所选 ${selected.length} 张拍立得？`,
+    message: "这些拍立得及其价格记录会一起被删除，相关相册总价将重新计算。此操作无法撤销。",
     confirmLabel: "确认删除",
   });
   if (!ok) return;
@@ -3406,7 +3685,7 @@ async function batchDeleteFlow() {
     app.selection.clear();
     app.selectMode = false;
     render();
-    showToast(`已删除 ${result.deleted} 张影像。`, "success", "批量删除完成");
+    showToast(`已删除 ${result.deleted} 张拍立得。`, "success", "批量删除完成");
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -3417,7 +3696,7 @@ async function deleteAlbumFlow(albumId) {
   if (!album) return;
   const ok = await confirmAction({
     title: "删除这本相册？",
-    message: `《${album.name}》将被删除，其中 ${album.photoCount} 张影像会保留并移至「未归档」。`,
+    message: `《${album.name}》将被删除，其中 ${album.photoCount} 张拍立得会保留并移至「未归档」。`,
     confirmLabel: "删除相册",
   });
   if (!ok) return;
@@ -3429,7 +3708,7 @@ async function deleteAlbumFlow(albumId) {
     closeOverlay({ force: true });
     history.replaceState(null, "", "#/albums");
     render();
-    showToast("相册已删除，其中的影像已移至未归档。", "success", "相册已删除");
+    showToast("相册已删除，其中的拍立得已移至未归档。", "success", "相册已删除");
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -3473,7 +3752,7 @@ function selectRangePhoto(photoId) {
     app.rangeAnchor = photoId;
     app.selection.add(photoId);
     render();
-    showToast("已选定起点，请点击终点自动选择之间所有照片。", "success", "区间起点");
+    showToast("已选定起点，请点击终点自动选择之间所有拍立得。", "success", "区间起点");
     return;
   }
   const startIndex = photos.findIndex((photo) => photo.id === app.rangeAnchor);
@@ -3491,7 +3770,7 @@ function selectRangePhoto(photoId) {
   const count = to - from + 1;
   app.rangeAnchor = null;
   render();
-  showToast(`已选择区间内的 ${count} 张照片。`, "success", "区间已选择");
+  showToast(`已选择区间内的 ${count} 张拍立得。`, "success", "区间已选择");
 }
 
 function togglePhotoSelection(photoId) {
@@ -3666,6 +3945,32 @@ document.addEventListener("click", async (event) => {
           app.sort = target.dataset.sort === "asc" ? "asc" : "desc";
           render();
           break;
+        case "toggle-album-sort-dir":
+          app.albumSortDir = app.albumSortDir === "asc" ? "desc" : "asc";
+          persistAlbumSort();
+          render();
+          break;
+        case "set-place-filter":
+          app.placeFilter = target.dataset.place || "all";
+          render();
+          break;
+        case "set-theme": {
+          const theme = themeById(target.dataset.theme);
+          app.theme = theme.id;
+          try {
+            window.localStorage.setItem(THEME_KEY, theme.id);
+          } catch {
+            /* storage can be unavailable */
+          }
+          applyTheme(theme.id);
+          document.querySelectorAll('[data-action="set-theme"]').forEach((button) => {
+            const active = button.dataset.theme === theme.id;
+            button.classList.toggle("is-active", active);
+            button.setAttribute("aria-pressed", String(active));
+          });
+          showToast(`已切换为「${theme.label}」整体配色。`, "success", "配色已切换");
+          break;
+        }
         case "set-album-view":
           app.albumView = target.dataset.view === "timeline" ? "timeline" : "grid";
           app.selection.clear();
@@ -3740,7 +4045,7 @@ document.addEventListener("change", (event) => {
     document.querySelectorAll(".avatar-menu__toggle-label").forEach((label) => {
       label.innerHTML = `${icon(app.showValues ? "eye" : "eyeOff")}<span>显示价值</span>`;
     });
-    showToast(app.showValues ? "已显示影像价值信息。" : "已隐藏总价、相册总价与单价。", "success", "显示设置");
+    showToast(app.showValues ? "已显示拍立得价值信息。" : "已隐藏总价、相册总价与单价。", "success", "显示设置");
     return;
   }
   if (event.target.id === "avatar-upload") {
@@ -3755,6 +4060,14 @@ document.addEventListener("change", (event) => {
   }
   if (event.target.id === "album-color-picker") {
     setAlbumColorControls(event.target.value, { syncPicker: false });
+    return;
+  }
+  if (event.target.id === "album-sort") {
+    const option = albumSortOption(event.target.value);
+    app.albumSort = option.id;
+    app.albumSortDir = option.defaultDirection;
+    persistAlbumSort();
+    render();
     return;
   }
   if (event.target.id === "timeline-album") {
@@ -3956,6 +4269,7 @@ window.addEventListener("hashchange", () => {
    ========================================================================== */
 
 async function init() {
+  applyTheme();
   try {
     const result = await api("/api/state");
     if (!result.state) {
