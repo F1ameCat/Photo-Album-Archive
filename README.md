@@ -1,6 +1,11 @@
 # 光屿 LUMEN · 私人影像档案馆
 
-一个可直接运行的私人相册网站。采用 **原生 Node.js + 原生前端**，无第三方运行时依赖，照片与账号数据都保存在本机。使用DeepSeek V4.1flash构筑。
+一个可直接运行的私人相册网站。采用 **原生 Node.js + 原生前端**，无第三方运行时依赖，照片与账号数据都保存在本机。  
+使用DeepSeek V4.1flash构筑。
+
+## 更新日志
+
+https://github.com/F1ameCat/Photo-Album-Archive/blob/main/ChangeLog.md
 
 ## 快速开始
 
